@@ -112,7 +112,7 @@ If the benchmarks hold up on your mailbox, a ⭐ helps others find this.
   macOS Keychain or 1Password; Microsoft OAuth tokens live in a private 0600
   cache under `~/.email-mcp/graph/`.
 - 📜 **A written contract.** Since v1.0 every tool's shapes, error codes and
-  caps evolve additively, held in place by 800+ automated tests.
+  caps evolve additively, held in place by 1,200+ automated tests.
 - 🤝 **Clear to every MCP client.** All 21 tools identify what they do, explain
   every input, and declare whether they read, change or can remove data. Newer
   clients receive structured results; older clients keep the same JSON text.
