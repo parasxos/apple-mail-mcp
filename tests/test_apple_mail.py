@@ -227,6 +227,157 @@ def test_partial_does_not_advertise_incomplete_attachments(mail_fixture):
     assert message.attachments == []
 
 
+# Mail's copy of message 101's attachment: one row more than the bytes inside
+# the .emlx, so a test can tell which of the two was served.
+_CSV = b"date,units\n2026-04-09,168\n2026-04-16,171\n"
+
+
+def _make_partial(mail_fixture, rowid):
+    """Turn a fixture message into a partly downloaded one. Returns the
+    folder where Mail keeps what it fetched: Attachments/<rowid>."""
+    path = next(mail_fixture.rglob(f"{rowid}.emlx"))
+    path.rename(path.with_name(f"{rowid}.partial.emlx"))
+    return path.parent.parent / "Attachments" / str(rowid)
+
+
+def _mail_copy(root, part, name, payload=_CSV):
+    part_dir = root / part
+    part_dir.mkdir(parents=True)
+    (part_dir / name).write_bytes(payload)
+    return part_dir
+
+
+def test_partial_lists_the_declared_attachments_mail_has_fetched(mail_fixture):
+    """Issue #7: a .partial.emlx has no attachment bytes, but Mail stores
+    each part it fetched beside it. The listing is the complete message's:
+    same id, name and type, with the size of Mail's copy."""
+    complete = AppleMailSource(mail_fixture).get("101").attachments[0]
+    root = _make_partial(mail_fixture, 101)
+    _mail_copy(root, "2", "production-1.data")  # Mail's own name for the file
+
+    listed = AppleMailSource(mail_fixture).get("101").attachments
+    assert [(a.attachment_id, a.name, a.mime, a.size) for a in listed] == [
+        ("2", "production.csv", "text/csv", len(_CSV))]
+    assert (listed[0].attachment_id, listed[0].name, listed[0].mime) == (
+        complete.attachment_id, complete.name, complete.mime)
+
+
+def test_partial_attachment_is_served_from_mails_own_copy(
+        mail_fixture, tmp_path, monkeypatch):
+    monkeypatch.setenv("EMAIL_MCP_ATTACH_DIR", str(tmp_path / "atts"))
+    _mail_copy(_make_partial(mail_fixture, 101), "2", "production-1.data")
+    from pathlib import Path
+
+    blob = AppleMailSource(mail_fixture).attachment("101", "2")
+    assert (blob.name, blob.mime, blob.size) == (
+        "production.csv", "text/csv", len(_CSV))
+    assert Path(blob.path).read_bytes() == _CSV
+    assert (tmp_path / "atts") in Path(blob.path).parents
+
+
+def test_partial_leaves_out_what_the_message_does_not_declare(
+        mail_fixture, tmp_path, monkeypatch):
+    """Mail stores inline images in the same folders. A part the message
+    does not declare as an attachment is not one, as in a complete message."""
+    import pytest
+
+    monkeypatch.setenv("EMAIL_MCP_ATTACH_DIR", str(tmp_path / "atts"))
+    root = _make_partial(mail_fixture, 101)
+    _mail_copy(root, "2", "production.csv")
+    _mail_copy(root, "1", "image001.png", b"png")   # part 1 is the text body
+    _mail_copy(root, "3", "extra.pdf", b"pdf")      # no such part in the message
+
+    source = AppleMailSource(mail_fixture)
+    assert [a.attachment_id for a in source.get("101").attachments] == ["2"]
+    for part in ("1", "3", "../101/2"):
+        with pytest.raises(LookupError, match="not found"):
+            source.attachment("101", part)
+
+
+def test_partial_attachment_mail_has_not_fetched_says_so(
+        mail_fixture, tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("EMAIL_MCP_ATTACH_DIR", str(tmp_path / "atts"))
+    _make_partial(mail_fixture, 101)
+
+    source = AppleMailSource(mail_fixture)
+    assert source.get("101").attachments == []
+    with pytest.raises(LookupError, match="not downloaded"):
+        source.attachment("101", "2")
+    with pytest.raises(LookupError, match="not found"):
+        source.attachment("101", "9")
+
+
+def test_partial_attachment_serves_one_regular_file_only(
+        mail_fixture, tmp_path, monkeypatch):
+    import pytest
+    import shutil
+
+    monkeypatch.setenv("EMAIL_MCP_ATTACH_DIR", str(tmp_path / "atts"))
+    root = _make_partial(mail_fixture, 101)
+    elsewhere = tmp_path / "elsewhere"
+    _mail_copy(elsewhere, "2", "secret.csv")
+    source = AppleMailSource(mail_fixture)
+
+    def symlinked_file():
+        (root / "2").mkdir(parents=True)
+        (root / "2" / "link.csv").symlink_to(elsewhere / "2" / "secret.csv")
+
+    def two_files():
+        _mail_copy(root, "2", "a.csv")
+        (root / "2" / "b.csv").write_bytes(_CSV)
+
+    def package_directory():  # how Mail stores a .key or .graffle file
+        (root / "2" / "deck.key").mkdir(parents=True)
+
+    def symlinked_part_folder():
+        root.mkdir(parents=True)
+        (root / "2").symlink_to(elsewhere / "2")
+
+    def symlinked_message_folder():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        root.symlink_to(elsewhere)
+
+    for refused in (symlinked_file, two_files, package_directory,
+                    symlinked_part_folder, symlinked_message_folder):
+        refused()
+        assert source.get("101").attachments == [], refused.__name__
+        with pytest.raises(LookupError, match="not downloaded"):
+            source.attachment("101", "2")
+        if root.is_symlink():
+            root.unlink()
+        else:
+            shutil.rmtree(root)
+
+    # a hidden file beside the attachment does not hide it
+    _mail_copy(root, "2", "production.csv")
+    (root / "2" / ".DS_Store").write_bytes(b"finder")
+    assert [a.size for a in source.get("101").attachments] == [len(_CSV)]
+    assert source.attachment("101", "2").size == len(_CSV)
+
+
+def test_partial_attachment_gone_since_the_listing_is_not_found(
+        mail_fixture, tmp_path, monkeypatch):
+    """Mail may remove or replace its copy between the listing and the read:
+    that is a missing attachment, not an unreadable mail store."""
+    import pytest
+    from email_mcp.sources import apple_mail
+
+    monkeypatch.setenv("EMAIL_MCP_ATTACH_DIR", str(tmp_path / "atts"))
+    _make_partial(mail_fixture, 101)
+    outside = tmp_path / "outside.csv"
+    outside.write_bytes(_CSV)
+    swapped = tmp_path / "swapped.csv"
+    swapped.symlink_to(outside)
+
+    for now_there in (tmp_path / "gone.csv", swapped):
+        monkeypatch.setattr(apple_mail, "_partial_attachments",
+                            lambda path, rowid: {"2": (now_there, 5)})
+        with pytest.raises(LookupError, match="not found"):
+            AppleMailSource(mail_fixture).attachment("101", "2")
+
+
 def test_get_attachment_materialises_file(mail_fixture, tmp_path, monkeypatch):
     monkeypatch.setenv("EMAIL_MCP_ATTACH_DIR", str(tmp_path / "atts"))
     src = AppleMailSource(mail_base=mail_fixture)

@@ -39,7 +39,6 @@ from ..fts_reporting import coverage_report
 from ..mime_parts import walk_parts
 from .apple_mail_paths import (
     account_label,
-    build_emlx_path,
     find_emlx_path,
     mailbox_data_dir,
     mailbox_name,
@@ -809,7 +808,24 @@ class AppleMailSource:
             headers = parsed["headers"]
             body_text = parsed["body_text"]
             body_html = parsed["body_html"]
-            attachments = [] if partial else parsed["attachments"]
+            if partial:
+                # The partial file declares its attachments but holds none
+                # of their bytes. Mail keeps the ones it has fetched as
+                # files beside it: list those, as a complete message would,
+                # with the size of Mail's copy.
+                fetched = _partial_attachments(emlx_path, rowid)
+                attachments = [
+                    AttachmentRef(
+                        name=a.name,
+                        mime=a.mime,
+                        size=fetched[a.attachment_id][1],
+                        attachment_id=a.attachment_id,
+                    )
+                    for a in parsed["attachments"]
+                    if a.attachment_id in fetched
+                ]
+            else:
+                attachments = parsed["attachments"]
         else:
             headers = {
                 "Subject": ref.subject,
@@ -855,16 +871,46 @@ class AppleMailSource:
         ).fetchone()
         if row is None:
             raise LookupError(f"message {rowid} not found")
-        emlx_path = build_emlx_path(self._mail_dir, row["url"] or "", rowid)
-        if not emlx_path.exists():
+        emlx_path = find_emlx_path(
+            mailbox_data_dir(self._mail_dir, row["url"] or ""), rowid)
+        if emlx_path is None:
             raise FileNotFoundError(f"no local .emlx for message {rowid}")
 
-        parsed_parts = _parse_emlx_parts(emlx_path)
-        if attachment_id not in parsed_parts:
-            raise LookupError(
-                f"attachment {attachment_id!r} not found in message {rowid}"
-            )
-        part = parsed_parts[attachment_id]
+        if emlx_path.name.endswith(".partial.emlx"):
+            # A partly downloaded message: the .emlx declares the attachment
+            # but its bytes are in the file Mail keeps beside it. Both are
+            # found by lookup, so the id never becomes part of a path.
+            declared = _parse_emlx_parts(emlx_path)
+            if attachment_id not in declared:
+                raise LookupError(
+                    f"attachment {attachment_id!r} not found in message {rowid}"
+                )
+            fetched = _partial_attachments(emlx_path, rowid)
+            if attachment_id not in fetched:
+                raise LookupError(
+                    f"attachment {attachment_id!r} of message {rowid} is not "
+                    "downloaded: Mail holds only part of this message, open "
+                    "it in Mail to fetch the rest"
+                )
+            try:
+                fd = os.open(fetched[attachment_id][0],
+                             os.O_RDONLY | os.O_NOFOLLOW)
+            except OSError as e:  # gone, or replaced, since the listing
+                raise LookupError(
+                    f"attachment {attachment_id!r} not found in message {rowid}"
+                ) from e
+            with os.fdopen(fd, "rb") as f:
+                payload = f.read()
+            part = {"bytes": payload,
+                    "name": declared[attachment_id]["name"],
+                    "mime": declared[attachment_id]["mime"]}
+        else:
+            parsed_parts = _parse_emlx_parts(emlx_path)
+            if attachment_id not in parsed_parts:
+                raise LookupError(
+                    f"attachment {attachment_id!r} not found in message {rowid}"
+                )
+            part = parsed_parts[attachment_id]
 
         # Persist bytes to a stable tmp path keyed by content hash + name.
         digest = hashlib.sha1()
@@ -1167,6 +1213,44 @@ def _walk(msg: email.message.Message):
         else:
             payload = part.get_payload(decode=True) or b""
         yield path_id or str(n), part, (name, ctype, payload)
+
+
+def _partial_attachments(emlx_path: Path, rowid: int) -> dict[str, tuple[Path, int]]:
+    """{part id: (file, size)} for what Mail keeps on disk of a partly
+    downloaded message.
+
+    Beside `Data/<shard>/Messages/<rowid>.partial.emlx` Mail writes each
+    part it fetched to `Data/<shard>/Attachments/<rowid>/<part>/<file>`,
+    where `<part>` is the MIME part number, the id a complete message uses.
+    Inline images are stored there too, so the caller keeps only the parts
+    the message itself declares as attachments.
+
+    A part is listed only when its folder holds exactly one regular file,
+    hidden files such as .DS_Store aside. A symlink, a second file, a
+    directory (Mail stores a package such as a .key file as one) or
+    anything under a symlinked folder is never served.
+    """
+    root = emlx_path.parent.parent / "Attachments" / str(rowid)
+    out: dict[str, tuple[Path, int]] = {}
+    try:
+        if root.parent.is_symlink() or root.is_symlink():
+            return out
+        parts = list(os.scandir(root))
+    except OSError:
+        return out
+    for part in parts:
+        try:
+            if not part.is_dir(follow_symlinks=False):
+                continue
+            entries = [entry for entry in os.scandir(part.path)
+                       if not entry.name.startswith(".")]
+            if len(entries) != 1 or not entries[0].is_file(follow_symlinks=False):
+                continue
+            size = entries[0].stat(follow_symlinks=False).st_size
+        except OSError:  # removed by Mail since the listing
+            continue
+        out[part.name] = (Path(entries[0].path), size)
+    return out
 
 
 def _local_name(name: str) -> str:
