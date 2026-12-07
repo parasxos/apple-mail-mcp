@@ -139,7 +139,7 @@ If the benchmarks hold up on your mailbox, a ⭐ helps others find this.
 2. **Install and set up:**
 
    ```bash
-   uvx apple-mailbox-mcp setup     # or: pipx install apple-mailbox-mcp
+   uvx apple-mailbox-mcp setup     # or: pipx install apple-mailbox-mcp && apple-mail-mcp setup
    # or via Homebrew:
    brew install parasxos/tap/apple-mail-mcp && apple-mail-mcp setup
    ```
@@ -150,8 +150,8 @@ If the benchmarks hold up on your mailbox, a ⭐ helps others find this.
    claude mcp add --transport stdio --scope user apple-mail -- uvx apple-mailbox-mcp
    ```
 
-   or the same JSON block for Claude Desktop / Cursor / VS Code
-   (`claude_desktop_config.json` / `.cursor/mcp.json` / `.vscode/mcp.json`):
+   or the same JSON block for Claude Desktop / Cursor
+   (`claude_desktop_config.json` / `.cursor/mcp.json`):
 
    ```json
    {
@@ -161,11 +161,16 @@ If the benchmarks hold up on your mailbox, a ⭐ helps others find this.
    }
    ```
 
+   VS Code's `.vscode/mcp.json` takes the same entry under `"servers"`
+   instead of `"mcpServers"`.
+
 4. **Verify:** `uvx apple-mailbox-mcp status` prints one readiness screen —
    or just ask your client to run the `doctor` tool; every red line comes
-   with its exact fix. `uvx apple-mailbox-mcp --version` prints the installed
-   version (`apple-mailbox-mcp`, `apple-mail-mcp` and `email-mcp` are three
-   names for the same command). The first body-index build on a large mailbox runs in
+   with its exact fix. `uvx apple-mailbox-mcp --version` prints the version
+   uvx runs. After a pipx or Homebrew install, check that copy instead with
+   `apple-mail-mcp status` and `apple-mail-mcp --version`
+   (`apple-mailbox-mcp`, `apple-mail-mcp` and `email-mcp` are three names
+   for the same command). The first body-index build on a large mailbox runs in
    the background and can take a few minutes; search works immediately and
    completes as the index fills.
 
