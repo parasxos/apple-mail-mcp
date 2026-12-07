@@ -11,7 +11,8 @@ from email_mcp import bootstrap
 
 
 @pytest.fixture
-def monkeypatch(home_guard, state_dir_guard, no_host_launchd, no_host_launchctl):
+def monkeypatch(home_guard, state_dir_guard, attach_dir_guard,
+                no_host_launchd, no_host_launchctl):
     """Keep the host guards alive until every test override is restored."""
     with pytest.MonkeyPatch.context() as patch:
         yield patch
@@ -329,6 +330,23 @@ def state_dir_guard(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("EMAIL_MCP_STATE_DIR", str(root))
         yield root
+
+
+@pytest.fixture(autouse=True)
+def attach_dir_guard(tmp_path_factory):
+    """Keep attachment copies inside the test tree. Without
+    EMAIL_MCP_ATTACH_DIR, config.attach_dir() falls back to
+    $TMPDIR/email-mcp, where the developer's live server writes the copies
+    it serves: test_views_batch wrote the fixture's production.csv there
+    (found 2026-12-07). TMPDIR is pinned to a fresh per-test directory, so
+    the module fixtures that wipe every EMAIL_MCP_* variable keep the pin,
+    and an inherited EMAIL_MCP_ATTACH_DIR is dropped. Child processes
+    inherit the pinned TMPDIR."""
+    tmp = tmp_path_factory.mktemp("tmpdir")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TMPDIR", str(tmp))
+        patch.delenv("EMAIL_MCP_ATTACH_DIR", raising=False)
+        yield tmp
 
 
 @pytest.fixture
