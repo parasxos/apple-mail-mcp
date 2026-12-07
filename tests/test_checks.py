@@ -334,6 +334,15 @@ def test_another_seats_plist_is_not_drift(home, writer):
     assert _finding(checks.PLIST_DRIFT) is None
 
 
+def _bare_seat(monkeypatch) -> None:
+    """A shell with no EMAIL_MCP_* setting at all. Dropping only the pinned
+    state root kept whatever the developer's shell exported, such as
+    EMAIL_MCP_ATTACH_DIR, and a seat with settings of its own speaks for
+    the agent's settings, so doctor rightly judged it as configured."""
+    for key in [k for k in os.environ if k.startswith("EMAIL_MCP_")]:
+        monkeypatch.delenv(key)
+
+
 def test_bare_seat_leaves_installed_settings_alone(home, writer,
                                                    monkeypatch):
     """Codex F10: the plist carries the installing seat's EMAIL_MCP_*
@@ -344,7 +353,7 @@ def test_bare_seat_leaves_installed_settings_alone(home, writer,
 
     plist = dispatcher._plist_path()
     plist.write_text(dispatcher._plist_content())  # installed with a root set
-    monkeypatch.delenv("EMAIL_MCP_STATE_DIR")
+    _bare_seat(monkeypatch)
     assert _finding(checks.PLIST_DRIFT) is None
     assert "EMAIL_MCP_STATE_DIR" in plist.read_text()
 
@@ -364,7 +373,7 @@ def test_bare_seat_repairs_drift_without_moving_the_agent(home, writer,
     installed_root = doc["EnvironmentVariables"]["EMAIL_MCP_STATE_DIR"]
     doc["ProgramArguments"][0] = str(home / "gone" / "bin" / "python")
     plist.write_bytes(plistlib.dumps(doc))
-    monkeypatch.delenv("EMAIL_MCP_STATE_DIR")
+    _bare_seat(monkeypatch)
 
     assert _finding(checks.PLIST_DRIFT) is not None
     results = _fix(checks.PLIST_DRIFT)
