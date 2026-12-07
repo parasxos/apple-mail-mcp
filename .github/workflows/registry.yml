@@ -66,10 +66,20 @@ jobs:
         run: ./mcp-publisher login github-oidc
       - name: publish server.json
         # The registry checks the package on PyPI, which can take a minute
-        # to serve a fresh upload: retry before failing.
+        # to serve a fresh upload: retry before failing. Registry versions
+        # are immutable, so one already there (published by hand, or a
+        # rerun) counts as published.
         run: |
           for attempt in 1 2 3 4 5; do
-            ./mcp-publisher publish && exit 0
+            if ./mcp-publisher publish > publish.log 2>&1; then
+              cat publish.log
+              exit 0
+            fi
+            cat publish.log
+            if grep -q "duplicate version" publish.log; then
+              echo "::notice::${TAG} is already in the MCP registry"
+              exit 0
+            fi
             echo "publish attempt ${attempt} failed, retrying in 30 s"
             sleep 30
           done
