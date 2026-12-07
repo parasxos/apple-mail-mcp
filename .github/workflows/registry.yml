@@ -1,0 +1,76 @@
+name: mcp registry
+
+# Publishes server.json to the MCP registry as io.github.parasxos/apple-mail-mcp.
+# The job signs in with its own GitHub OIDC identity: since December 2026 the
+# registry refuses the gh CLI's token, and the device login needs a person at
+# a browser. release.yml calls this after the PyPI publish. By hand:
+#   gh workflow run registry.yml -f tag=vX.Y.Z
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: release tag to publish
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: release tag to publish, for example v1.8.4
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ inputs.tag }}
+      PUBLISHER_VERSION: "1.8.23"
+      PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: check server.json carries the tag's version
+        # 1.8.2 went out with server.json still at 1.8.0: the registry
+        # would list stale metadata without complaint.
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          tag = os.environ["TAG"]
+          want = tag.removeprefix("v")
+          data = json.load(open("server.json"))
+          versions = {data["version"], *(p["version"] for p in data["packages"])}
+          init = re.search(r'__version__ = "([^"]+)"',
+                           open("email_mcp/__init__.py").read()).group(1)
+          if versions != {want} or init != want:
+              raise SystemExit(f"{tag}: server.json has {sorted(versions)}, "
+                               f"__version__ is {init}")
+          print(f"{tag}: server.json and __version__ are {want}")
+          PY
+      - name: install mcp-publisher (pinned, checksum verified)
+        run: |
+          asset=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL -o "$asset" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v${PUBLISHER_VERSION}/${asset}"
+          echo "${PUBLISHER_SHA256}  ${asset}" | sha256sum -c -
+          tar xzf "$asset" mcp-publisher
+      - name: sign in with the workflow's OIDC identity
+        run: ./mcp-publisher login github-oidc
+      - name: publish server.json
+        # The registry checks the package on PyPI, which can take a minute
+        # to serve a fresh upload: retry before failing.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./mcp-publisher publish && exit 0
+            echo "publish attempt ${attempt} failed, retrying in 30 s"
+            sleep 30
+          done
+          exit 1

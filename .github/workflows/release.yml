@@ -61,3 +61,15 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --title "${GITHUB_REF_NAME}" --generate-notes \
             "${release_flags[@]}"
+
+  registry:
+    # The registry lists only what PyPI serves: prereleases skip PyPI, so
+    # they skip the registry too.
+    needs: release
+    if: ${{ !contains(github.ref_name, 'rc') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/registry.yml
+    with:
+      tag: ${{ github.ref_name }}
