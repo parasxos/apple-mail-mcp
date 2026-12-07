@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable
 
 from . import audit, config, plans
@@ -112,6 +112,18 @@ def summary(
 
 def scheme(url: str) -> str:
     return url.split("://", 1)[0] if "://" in url else ""
+
+
+def query_record(query: SearchQuery) -> dict:
+    """The selection criteria a plan file keeps: the fields the caller set,
+    with date bounds as ISO strings in the plan's own timestamp form. The
+    file is JSON, which has no datetime: a bound frozen raw made plans.save
+    raise on every dated plan (issue #9)."""
+    return {
+        key: plans.iso(value) if isinstance(value, datetime) else value
+        for key, value in vars(query).items()
+        if value not in (None, "", False, 0)
+    }
 
 
 class TriagePlanner:
@@ -254,10 +266,7 @@ class TriagePlanner:
                 now + timedelta(seconds=config.triage_ttl_seconds())
             ),
             status="draft",
-            query={
-                key: value for key, value in vars(query).items()
-                if value not in (None, "", False, 0)
-            },
+            query=query_record(query),
             actions=parsed,
             target=target,
             messages=messages,

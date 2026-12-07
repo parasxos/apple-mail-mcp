@@ -11,12 +11,13 @@ import os
 import re
 import sqlite3
 import subprocess
+import typing
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from email_mcp import codes, config, plans, triage
+from email_mcp import codes, config, plans, triage, triage_planning
 from email_mcp.plans import Plan, PlanAction, PlanMessage
 from email_mcp.sources.apple_mail import AppleMailSource
 from email_mcp.sources.base import SearchQuery
@@ -189,6 +190,44 @@ def test_plan_rejects_noop_move(src):
         _plan(src, [{"action": "move_to", "mailbox": "Inbox"}],
               account=LOCAL_ACCT, limit=10)  # already all in Inbox
     assert ei.value.code == "noop_move"
+
+
+OPS_BOT = "ops-bot@cern.ch"  # 101 sent 3 May 2024, 200 sent 30 Apr 2024
+MAY_1 = datetime(2024, 5, 1, 2, tzinfo=timezone(timedelta(hours=2)))
+MAY_1_ISO = "2024-05-01T00:00:00+00:00"  # the same instant, as plans.iso
+                                         # writes created_at / expires_at
+
+
+@pytest.mark.parametrize("planner", ["triage_plan", "triage_plan_delete"])
+@pytest.mark.parametrize("bound, rowid", [("after", 101), ("before", 200)])
+def test_plan_freezes_date_bounds_as_iso_strings(src, planner, bound, rowid):
+    """A date bound narrows the selection and is stored the way the plan
+    keeps its own timestamps. It used to reach plans.save as a datetime,
+    which json.dumps refused, so no dated plan could be made (issue #9)."""
+    q = SearchQuery(from_addr=OPS_BOT, limit=10, **{bound: MAY_1})
+    plan = (triage.build_plan(src, q, [{"action": "mark_read"}])
+            if planner == "triage_plan" else triage.build_delete_plan(src, q))
+    assert [m.rowid for m in plan.messages] == [rowid]
+    assert plan.query[bound] == MAY_1_ISO
+    on_disk = json.loads((config.plans_dir() / f"{plan.id}.json").read_text())
+    assert on_disk["query"] == plan.query  # what was planned is what is kept
+
+
+def test_query_record_is_json_for_every_search_field():
+    """Every SearchQuery field survives the plan file's json.dumps. A new
+    field of a type JSON cannot hold fails here first, not in a user's
+    triage_plan call as the date bounds did (issue #9)."""
+    samples = {str: "x", bool: True, int: 7, datetime: MAY_1}
+    values = {}
+    for name, hint in typing.get_type_hints(SearchQuery).items():
+        kind = next(t for t in typing.get_args(hint) or (hint,)
+                    if t is not type(None))
+        assert kind in samples, f"SearchQuery.{name}: no JSON form for {kind}"
+        values[name] = samples[kind]
+    record = triage_planning.query_record(SearchQuery(**values))
+    assert record.keys() == values.keys()
+    assert json.loads(json.dumps(record)) == record
+    assert record["after"] == record["before"] == MAY_1_ISO
 
 
 # --------------------------------------------------------------------- #

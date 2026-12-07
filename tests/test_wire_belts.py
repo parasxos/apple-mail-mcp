@@ -37,6 +37,28 @@ def test_bad_iso_dates_return_invalid_input():
     assert "since" in out4["error"]
 
 
+def test_valid_iso_dates_plan_instead_of_crashing(mail_fixture, monkeypatch):
+    # A valid bound reached the plan file as a datetime, so both planners
+    # answered internal_error to every dated call (issue #9).
+    from email_mcp.sources.apple_mail import AppleMailSource
+
+    monkeypatch.setattr(
+        bootstrap, "_application",
+        bootstrap.build_application(
+            source=AppleMailSource(mail_base=mail_fixture)
+        ),
+    )
+    sender = "ops-bot@cern.ch"  # 101 sent 3 May 2024, 200 sent 30 Apr 2024
+    plan = server.tool_triage_plan(from_addr=sender, after="2024-05-01",
+                                   actions=[{"action": "mark_read"}])
+    assert plan["ok"] is True, plan
+    assert [m["id"] for m in plan["messages"]] == ["101"]
+    trash = server.tool_triage_plan_delete(from_addr=sender,
+                                           before="2024-05-01")
+    assert trash["ok"] is True, trash
+    assert [m["id"] for m in trash["messages"]] == ["200"]
+
+
 def test_unknown_or_bad_ids_return_not_found_and_invalid_input(
     mail_fixture, monkeypatch
 ):
