@@ -4,7 +4,7 @@
 # socket that email_mcp/sender.py delivers outgoing mail through.
 #
 # Reads CERN_PASSWORD from ~/.secrets/cern_secrets.sh and generates a fresh
-# TOTP via the cernvironment helper, so it needs no interactive input. Safe
+# TOTP via the dotfiles helper, so it needs no interactive input. Safe
 # to call repeatedly — if a master is already alive it is a no-op.
 #
 # Overridable via the same env vars the MCP uses:
@@ -18,7 +18,7 @@ USER_="${EMAIL_MCP_SEND_USER:-pmoschov}"
 SOCK="${EMAIL_MCP_SSH_SOCKET:-$HOME/.ssh/sock-lxplus-mail}"
 SOCK="${SOCK/#\~/$HOME}"
 SECRETS="${CERN_SECRETS_FILE:-$HOME/.secrets/cern_secrets.sh}"
-TOTP_GEN="${CERN_TOTP_GEN:-$HOME/cernvironment/tools/generate_totp.py}"
+TOTP_GEN="${CERN_TOTP_GEN:-$HOME/dotfiles/tools/generate_totp.py}"
 
 # Already alive? Nothing to do.
 if ssh -O check -o ControlPath="$SOCK" "$USER_@$HOST" >/dev/null 2>&1; then
