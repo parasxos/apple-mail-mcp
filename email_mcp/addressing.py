@@ -5,6 +5,7 @@ import re
 from email.utils import formataddr, getaddresses, parseaddr
 
 from . import codes, identities
+from .domain.mail import Email
 from .transports import SendError
 
 CONTROL_RE = re.compile(r"[\r\n\x00]")
@@ -79,6 +80,60 @@ def recipient_lists(
 
 def bare_address(address: str) -> str:
     return parseaddr(address)[1].strip().lower()
+
+
+def own_addresses() -> set[str]:
+    """Every address I send from: one per configured identity."""
+    configured, _ = identities.load()
+    return {bare_address(ident.from_addr) for ident in configured.values()}
+
+
+def _follow_up_to(
+    original: Email, identity: identities.Identity,
+) -> list[str]:
+    """Who a reply to mail THIS identity wrote addresses: the people it was
+    written to, as in a mail client. Empty when the reply is an ordinary
+    one, answered to its Reply-To or From.
+
+    Mail another identity of mine wrote stays ordinary: this identity may be
+    answering it as a blind recipient, which the stored message does not
+    show, and must not write to the outsiders on a guess."""
+    me = bare_address(identity.from_addr)
+    if bare_address(original.ref.from_addr) != me:
+        return []
+    # A mail with nobody in To was written to its Cc.
+    written_to = (split_addresses(original.ref.to)
+                  or split_addresses(original.ref.cc))
+    own = own_addresses()
+    return ([a for a in written_to if bare_address(a) not in own]
+            or [a for a in written_to if bare_address(a) != me])
+
+
+def reply_recipients(
+    original: Email,
+    identity: identities.Identity,
+    *,
+    reply_all: bool,
+    cc: str | list[str] | None,
+) -> tuple[list[str], list[str]]:
+    """To and Cc of a reply to `original` sent as `identity`. The caller's
+    own `cc` is kept as given; reply_all adds the original To and Cc."""
+    to_list = _follow_up_to(original, identity)
+    if to_list:
+        left_out = own_addresses()
+    else:
+        to_list = split_addresses(
+            original.headers.get("Reply-To") or original.ref.from_addr)
+        left_out = {bare_address(identity.from_addr)}
+    cc_list = split_addresses(cc)
+    if reply_all:
+        seen = left_out | {bare_address(a) for a in to_list + cc_list}
+        for address in (split_addresses(original.ref.to)
+                        + split_addresses(original.ref.cc)):
+            if bare_address(address) not in seen:
+                seen.add(bare_address(address))
+                cc_list.append(address)
+    return to_list, cc_list
 
 
 def enforce_allowlist(

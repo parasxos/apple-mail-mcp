@@ -126,6 +126,15 @@ checkpoint. An identity that *declares* a restriction — an `allowlist`, or
 own address, so a trial mistake can only reach you. A blocked send returns
 `{ok: false, error}` naming the address; it never leaves the machine.
 
+**Who a reply goes to.** `reply_email` answers the original's `Reply-To`, or
+its sender; `reply_all` adds the original To and Cc. A reply to mail the
+sending identity wrote itself is a follow-up, as in any mail client: it goes
+to the original To (the original Cc when To was empty), `reply_all` keeps the
+original Cc in Cc, and your own identities' addresses are left out unless To
+held nobody else. Mail another of your identities wrote gets an ordinary
+reply: to follow up on it, pass the identity that wrote it as
+`from_identity`.
+
 **Partial refusal.** An SMTP server may take some envelope recipients and
 refuse others in the same session (a `550` on a dead address, say). The
 receipt always carries the envelope truth: `accepted` (addresses the server
@@ -376,7 +385,7 @@ MCP wire revisions too, so existing stdio registrations do not need to change.
 | `get_attachment(id, attachment_id)` | Materialises the attachment to a tmp file; returns the path. The file is written under a generated local name inside `EMAIL_MCP_ATTACH_DIR`; `name` carries the sender's filename as metadata only. An attached message (`message/rfc822`) is listed as one attachment and materialises as `.eml`. |
 | `refresh_mail(wait_seconds=5, timeout_seconds=30)` | Asks Mail.app to fetch new mail, waits, returns before/after snapshot + delta count. Launches Mail.app if it isn't running. Needs Automation permission (see above). |
 | `send_email(to, subject, body, cc?, bcc?, attachments?, from_identity?)` | Compose and send. Comma-separated address strings. `attachments` = list of local file paths (each entry ONE path), attached with guessed MIME types; total capped at `EMAIL_MCP_MAX_ATTACH_MB` (default 20). `from_identity` picks the sending identity (see [Identities & transports](#identities--transports)). Auto Bcc-to-self. A declared allowlist applies per identity. Returns `{ok, message_id, to, cc, bcc, subject, attachments, accepted, refused}` or `{ok: false, code, error}` — `code: "partial_delivery"` when the server refused an intended recipient after taking the rest (see [Sending mail](#sending-mail-send_email--reply_email)). |
-| `reply_email(id, body, reply_all?, cc?, bcc?, include_history?, attachments?, from_identity?)` | Reply with correct `In-Reply-To` / `References`, optional reply-all, quoted history and attachments. |
+| `reply_email(id, body, reply_all?, cc?, bcc?, include_history?, attachments?, from_identity?)` | Reply with correct `In-Reply-To` / `References`, optional reply-all, quoted history and attachments. A reply to your own mail goes to its recipients (see [Sending mail](#sending-mail-send_email--reply_email)). |
 | `create_draft(to, subject, body, cc?, in_reply_to?, from_identity?)` | Create and verify a draft in a Graph-enabled identity's real Exchange Drafts folder; never sends it. |
 | `schedule_email(to, subject, body, send_at, cc?, bcc?, attachments?, from_identity?, in_reply_to?, references?)` | Compose and durably freeze now. Pass the original's RFC `Message-ID` header (from `get_email`'s `message_id_header`, not its local `id`) as `in_reply_to`, and the original's `References` chain as `references`; the composer appends the parent id itself. Long Message-IDs are folded, never RFC 2047 encoded. Exchange identities can schedule server-side; other identities use the local background dispatcher. Returns `{ok, id, send_at, message_id, ...}`. |
 | `list_scheduled(state?, limit?)` | The "Send Later mailbox": pending / sending / sent / failed / cancelled. If an on-disk record is corrupt or incomplete, returns healthy records plus `{ok: false, code: "spool_integrity", integrity: ...}` instead of a false empty list. |

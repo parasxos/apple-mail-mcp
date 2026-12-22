@@ -32,7 +32,7 @@ from .addressing import (
     enforce_allowlist as _enforce_allowlist,
     recipient_lists as _recipient_lists,
     reject_header_injection as _reject_header_injection,
-    split_addresses as _split,
+    reply_recipients as _reply_recipients,
     validate_bare_addresses as _validate_bare_addresses,
 )
 from .attachments import (
@@ -482,7 +482,9 @@ def reply_email(
     """Reply to message `id`, threading correctly (In-Reply-To / References /
     Re: subject). Defaults to replying to the original sender only; set
     reply_all=True to include the original To+Cc (minus the sending
-    identity's own address).
+    identity's own address). A reply to mail this identity wrote is a
+    follow-up: it goes to the original To (reply_all adds the original Cc),
+    minus every address of mine.
 
     The original message is quoted below the reply (attribution line +
     `>`-prefixed plain text; `<blockquote type="cite">` in HTML), the way a
@@ -499,16 +501,7 @@ def reply_email(
     orig_subject = _CTL_RE.sub(" ", original.ref.subject or headers.get("Subject", ""))
     subject = orig_subject if orig_subject.lower().startswith("re:") else f"Re: {orig_subject}"
 
-    reply_to = headers.get("Reply-To") or original.ref.from_addr
-    to_l = _split(reply_to)
-
-    self_bare = _bare(ident.from_addr)
-    cc_l = _split(cc)
-    if reply_all:
-        extra = _split(original.ref.to) + _split(original.ref.cc)
-        for a in extra:
-            if _bare(a) != self_bare and _bare(a) not in {_bare(x) for x in to_l + cc_l}:
-                cc_l.append(a)
+    to_l, cc_l = _reply_recipients(original, ident, reply_all=reply_all, cc=cc)
 
     quote_text = quote_html = ""
     if include_history and (original.body_text.strip() or original.body_html.strip()):
