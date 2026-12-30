@@ -5,6 +5,8 @@ machine-readable constraints for behavior already enforced or bounded by the
 tools (docs/v1-contract.md §8). Descriptions remain excluded: prose may evolve,
 but properties, types, defaults, constraints, and required fields require
 an explicit snapshot update. 2026-09-28 adds optional triage exclusions.
+2026-12-30 excludes titles too: MCP SDKs before 2.4 generate them from the
+parameter names, later ones leave them out, and both are supported.
 """
 from __future__ import annotations
 
@@ -20,14 +22,15 @@ from tests._mcp_sdk import sdk_attr
 SNAPSHOT = Path(__file__).parent / "snapshots" / "input_schemas.json"
 
 
-def _strip_descriptions(node):
-    """Drop every `description` key, recursively — the snapshot freezes
-    shapes (properties, types, defaults, required), never prose."""
+def _strip_labels(node):
+    """Drop every `description` and `title`, recursively — the snapshot
+    freezes shapes (properties, types, defaults, required), never prose.
+    A label is a string: a parameter of either name is a schema, and stays."""
     if isinstance(node, dict):
-        return {k: _strip_descriptions(v) for k, v in node.items()
-                if k != "description"}
+        return {k: _strip_labels(v) for k, v in node.items()
+                if k not in ("description", "title") or not isinstance(v, str)}
     if isinstance(node, list):
-        return [_strip_descriptions(x) for x in node]
+        return [_strip_labels(x) for x in node]
     return node
 
 
@@ -42,7 +45,7 @@ def _current_schemas(monkeypatch) -> dict:
         # FastMCP API drift fallback: enumerate the tool manager directly.
         pairs = {t.name: t.parameters
                  for t in mcp._tool_manager.list_tools()}
-    return {name: _strip_descriptions(schema)
+    return {name: _strip_labels(schema)
             for name, schema in sorted(pairs.items())}
 
 
@@ -80,3 +83,10 @@ def test_snapshot_regeneration_is_byte_stable(monkeypatch):
     second = _render(_current_schemas(monkeypatch))
     assert first == second  # two builds, identical bytes
     assert first == SNAPSHOT.read_text(encoding="utf-8")
+
+
+def test_only_labels_are_left_out_of_the_snapshot():
+    assert _strip_labels({"title": "Args", "properties": {
+        "title": {"type": "string", "title": "Title", "description": "Prose"},
+        "limit": {"default": 50, "title": "Limit"}}}) == {"properties": {
+            "title": {"type": "string"}, "limit": {"default": 50}}}
