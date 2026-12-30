@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apple Mail MCP cover artwork</title>
+  <style>
+    /* Export at the three viewport sizes in README.md in this directory. */
+    * { box-sizing: border-box }
+    body {
+      margin: 0;
+      display: grid;
+      align-content: center;
+      min-height: 100vh;
+      background: #e6f2ff;
+      color: #092554;
+      font-family: "Helvetica Neue", Arial, sans-serif;
+      overflow: hidden;
+      padding-left: 6%;
+    }
+    body::before, body::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 10px;
+      background: repeating-linear-gradient(-55deg, #295be2 0 34px, white 34px 57px, #ff6046 57px 91px, white 91px 114px);
+    }
+    body::after { top: auto; bottom: 0 }
+    header { display: flex; align-items: center; gap: 15px; font-size: 3vw; font-weight: 650; letter-spacing: -.04em }
+    header img { width: 5.1vw }
+    h1 { font-size: 6.25vw; margin: 2.2vw 0 .65vw; letter-spacing: -.035em; line-height: 1.04 }
+    figure {
+      margin: 0;
+      position: absolute;
+      right: 6.3%;
+      width: 23vw;
+      top: 50%;
+      transform: translateY(-50%) rotate(9deg);
+      filter: drop-shadow(3px 7px 4px #0e326c24) drop-shadow(0 1px 1px #0e326c40);
+    }
+    .edges {
+      --cut: transparent .36vw, #000 .42vw;
+      mask: radial-gradient(circle at left, var(--cut)) left / 52% 6.25% repeat-y,
+            radial-gradient(circle at right, var(--cut)) right / 52% 6.25% repeat-y;
+    }
+    .stamp {
+      padding: 1.5vw;
+      background: white;
+      mask: radial-gradient(circle at top, var(--cut)) top / 6.25% 52% repeat-x,
+            radial-gradient(circle at bottom, var(--cut)) bottom / 6.25% 52% repeat-x;
+    }
+    .stamp img { display: block; width: 100% }
+    .ink { width: 21vw; position: absolute; right: 19.2%; top: 49%; transform: rotate(-14deg); opacity: .77 }
+    p { display: none }
+    @media (min-height: 560px) and (min-width: 901px) {
+      p { display: block; font-size: 2.65vw; letter-spacing: -.025em; line-height: 1.3; margin: 1.4vw 0 0 }
+      h1 { font-size: 6.05vw; margin-top: 3vw }
+      figure { width: 26vw; right: 6%; top: 46% }
+      .ink { top: 51%; right: 20.8% }
+    }
+    @media (max-width: 900px) {
+      body::before, body::after { height: 7px }
+      header { font-size: 4.7vw; gap: 2vw }
+      header img { width: 7.75vw }
+      h1 { font-size: 7.15vw; letter-spacing: -.043em; margin-top: 3vw }
+      figure { right: 4.8%; top: 43%; width: 24vw }
+      .ink { top: 57%; width: 21vw; right: 9% }
+    }
+  </style>
+</head>
+<body>
+  <header><img src="mark.svg" alt="">Apple Mail MCP</header>
+  <h1>Find the email you<br>almost remember.</h1>
+  <p>Ask your assistant to search<br>Apple Mail on your Mac.</p>
+  <figure>
+    <div class="edges"><div class="stamp"><img src="como.webp" alt="Lake Como at midnight"></div></div>
+  </figure>
+  <img class="ink" src="postmark.svg" alt="">
+</body>
+</html>

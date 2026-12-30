@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 150" fill="none" stroke="#092554">
+  <defs>
+    <path id="wave" d="M142 0q14-9 28 0t28 0t28 0t28 0t28 0t27 0"/>
+    <path id="town" d="M35 74a40 40 0 1 1 80 0"/>
+    <path id="lake" d="M16 76a59 59 0 0 0 118 0"/>
+  </defs>
+  <g stroke-width="3">
+    <circle cx="75" cy="75" r="70"/>
+    <circle cx="75" cy="75" r="56"/>
+    <path d="M8 56h134M8 94h134"/>
+    <use href="#wave" y="46"/><use href="#wave" y="60"/>
+    <use href="#wave" y="74"/><use href="#wave" y="88"/>
+    <use href="#wave" y="102"/>
+  </g>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#092554" stroke="none" font-weight="bold" text-anchor="middle">
+    <text font-size="19" letter-spacing="3"><textPath href="#town" startOffset="50%">COMO</textPath></text>
+    <text font-size="24" letter-spacing="2" x="75" y="84">00:15</text>
+    <text font-size="16" letter-spacing="3" dy="-6"><textPath href="#lake" startOffset="50%">ITALIA</textPath></text>
+  </g>
+</svg>

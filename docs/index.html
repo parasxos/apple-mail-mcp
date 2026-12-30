@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Apple Mail MCP | Find the email you almost remember</title>
+  <meta name="description" content="Ask your AI assistant to search Apple Mail on your Mac. Find an old booking, pull out the right attachment or review a filing plan. Try it with sample mail.">
+  <meta property="og:title" content="Apple Mail MCP">
+  <meta property="og:description" content="Find the email you almost remember. Ask your assistant to search Apple Mail on your Mac.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/parasxos/apple-mail-mcp/main/docs/assets/social-preview.png">
+  <meta property="og:image:alt" content="Apple Mail MCP beside a postage stamp of Lake Como at night">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/site.js"></script>
+</head>
+<body id="home">
+  <header class="sky">
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="#home"><img src="assets/mark.svg" width="42" height="42" alt="">Apple Mail MCP</a>
+      <a href="#setup">Setup</a>
+      <a href="#questions">Questions</a>
+      <a class="github" href="https://github.com/parasxos/apple-mail-mcp">GitHub
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+      </a>
+    </nav>
+  </header>
+  <main>
+    <div class="sky">
+      <div class="wrap hero">
+        <section class="intro">
+          <h1>Find the email you almost remember.</h1>
+          <p>Ask your AI assistant to search Apple Mail on your Mac, even if all you remember is one line.</p>
+          <a class="cta" href="#setup">Set up on your Mac</a>
+          <p class="small">Works with Claude, Codex, Cursor and VS Code.</p>
+        </section>
+
+        <section id="demo" aria-label="Interactive examples">
+          <div class="paper">
+            <div class="postage" aria-hidden="true">
+              <div><img src="assets/como.webp" width="800" height="800" alt=""></div>
+              <img src="assets/postmark.svg" alt="">
+            </div>
+            <h2>Sample inbox</h2>
+            <span class="sr-only" role="status"></span>
+            <div class="switch" role="group" aria-label="Choose an example" hidden>
+              <button type="button" aria-controls="booking" aria-pressed="true">Booking</button>
+              <button type="button" aria-controls="ticket" aria-pressed="false">Attachment</button>
+              <button type="button" aria-controls="filing" aria-pressed="false">Filing</button>
+            </div>
+            <div id="booking" class="example">
+              <h3>Which hotel said we could arrive after midnight?</h3>
+              <p>Hotel Lido in Como. Your booking number is <mark>LC4821</mark>. Ring the bell at the side entrance.</p>
+              <details>
+                <summary>Read the confirmation</summary>
+                <div class="message">
+                  <strong>Hotel Lido</strong> <time datetime="05-14">14 May</time>
+                  <p>Your stay in Como</p>
+                  <p>Thanks for letting us know about the late train. For booking LC4821, you can arrive <mark>after midnight</mark>. Ring the bell at the side entrance.</p>
+                </div>
+              </details>
+            </div>
+            <div id="ticket" class="example" hidden>
+              <h3>Which return train did we book in the end?</h3>
+              <p>The <mark>16:40 to Milan</mark>. The ticket is attached to the second email in the thread.</p>
+              <details>
+                <summary>See both emails</summary>
+                <div class="message">
+                  <strong>Lake Rail</strong> <time datetime="05-16">16 May</time>
+                  <p>Como to Milan</p>
+                  <p>Your reservation for the 15:10 is confirmed.</p>
+                </div>
+                <div class="message">
+                  <strong>Lake Rail</strong> <time datetime="05-18">18 May</time>
+                  <p>Re: Como to Milan</p>
+                  <p>We’ve changed your departure to <mark>16:40</mark>. Please use the new ticket attached.</p>
+                  <span class="file">Como-Milan-1640.pdf</span>
+                </div>
+              </details>
+            </div>
+            <div id="filing" class="example" hidden>
+              <h3>Which receipts would you move to Expenses?</h3>
+              <p>Keep any you still need in your inbox. Filing requires write access.</p>
+              <fieldset>
+                <legend>Select sample receipts to move</legend>
+                <label><input type="checkbox" checked>Hotel Lido</label>
+                <label><input type="checkbox" checked>Lake Rail</label>
+                <label><input type="checkbox">Airport taxi</label>
+              </fieldset>
+              <button class="simulate" type="button">Preview moves</button>
+              <output aria-live="polite"></output>
+            </div>
+          </div>
+          <p class="small">Fictional mail. This demo never connects to your inbox.</p>
+        </section>
+      </div>
+    </div>
+
+    <section class="wrap split" id="setup">
+      <div>
+        <h2>Start with a search.</h2>
+        <p>Start in read-only mode. Your assistant can find messages and attachments. It can’t send or file mail with these settings.</p>
+        <p>Search runs on your Mac. Your assistant receives the results it requests and may share them with its AI provider.</p>
+        <a href="https://github.com/parasxos/apple-mail-mcp/blob/main/docs/getting-started.md">Full setup guide</a>
+      </div>
+      <ol>
+        <li>
+          <h3>Give your apps access to Mail</h3>
+          <p>macOS protects Mail’s local files. Open System Settings, then Privacy &amp; Security and Full Disk Access. Enable your terminal and the app that launches the server. Quit and reopen both.</p>
+        </li>
+        <li>
+          <h3>Run setup in your terminal</h3>
+          <p>You’ll need <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>. Skip the configuration printed by setup. It allows mailbox changes.</p>
+          <pre><code>uvx apple-mailbox-mcp setup</code></pre>
+          <p>Leave the sending address blank. Decline both background jobs for now. Build the index to search inside messages.</p>
+        </li>
+        <li>
+          <h3><label for="client">Connect your assistant</label></h3>
+          <select id="client" hidden>
+            <option value="">Choose an app</option>
+            <option value="desktop">Claude Desktop</option>
+            <option value="claude">Claude Code</option>
+            <option value="codex">Codex CLI</option>
+            <option value="cursor">Cursor</option>
+            <option value="vscode">VS Code</option>
+          </select>
+          <div id="config">
+            <p>Use the read-only settings in the <a href="https://github.com/parasxos/apple-mail-mcp/blob/main/docs/getting-started.md#connect-your-assistant">client guide</a>.</p>
+          </div>
+        </li>
+        <li>
+          <h3>Check your first results</h3>
+          <p>Restart your assistant. Ask it to run the Apple Mail MCP <code>doctor</code> tool and confirm <code>read_only</code> is <code>true</code>. Then ask it a question you can check in Mail.</p>
+          <blockquote>Show me the senders and subjects of my five newest inbox messages.</blockquote>
+        </li>
+      </ol>
+    </section>
+
+    <section class="wrap split" id="questions">
+      <h2>Before you connect</h2>
+      <div>
+        <details>
+          <summary>What can my assistant see?</summary>
+          <p>It can request messages, threads and attachments across accounts in Mail. The local index can store message text, and requested attachments are saved to disk. If you configure Exchange or IMAP, the server can also fetch missing message text from your provider.</p>
+        </details>
+        <details>
+          <summary>How fast is search in a large inbox?</summary>
+          <p>With the index built on one Mac holding 266,238 messages, median search times ranged from 145 to 181 milliseconds. That measures local search. Your assistant takes additional time to respond. <a href="https://github.com/parasxos/apple-mail-mcp/blob/main/docs/benchmarks.md#searching-the-whole-store">See the measurements</a>.</p>
+        </details>
+        <details>
+          <summary>Can I review changes first?</summary>
+          <p>In write mode you can ask for a filing plan, exclude messages and check which moves Mail confirmed. Your assistant controls whether you’re asked before it applies a plan or sends a message. The server offers these tools by default. The <a href="#setup">read-only setup</a> disables them.</p>
+        </details>
+        <details>
+          <summary>Can it draft or schedule a reply?</summary>
+          <p>Yes, with write access and a configured sending address. A connected Exchange account can save drafts and schedule delivery while your Mac sleeps. The local scheduler waits until your Mac wakes. <a href="https://github.com/parasxos/apple-mail-mcp/blob/main/docs/reference.md#identities--transports">See account settings</a>.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <a class="brand" href="#home"><img src="assets/mark.svg" width="32" height="32" alt="">Apple Mail MCP</a>
+    <a href="https://github.com/parasxos/apple-mail-mcp/blob/main/docs/reference.md">Reference</a>
+    <a href="https://github.com/parasxos/apple-mail-mcp/issues">Report an issue</a>
+    <a href="https://github.com/parasxos/apple-mail-mcp/blob/main/LICENSE">MIT license</a>
+  </footer>
+</body>
+</html>

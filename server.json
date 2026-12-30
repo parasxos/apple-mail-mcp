@@ -1,7 +1,16 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.parasxos/apple-mail-mcp",
-  "description": "Fast local Apple Mail MCP: indexed search, full-text bodies, verified sends, triage. macOS.",
+  "title": "Apple Mail MCP",
+  "description": "Search Apple Mail on your Mac, find attachments, read threads and preview inbox changes.",
+  "websiteUrl": "https://github.com/parasxos/apple-mail-mcp/blob/main/docs/getting-started.md",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/parasxos/apple-mail-mcp/main/docs/assets/mark.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/parasxos/apple-mail-mcp",
     "source": "github"

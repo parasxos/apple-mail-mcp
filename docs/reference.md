@@ -1,41 +1,52 @@
-# email-mcp — full operational reference
+# Apple Mail MCP reference
 
-Local-first MCP server for Apple Mail on macOS. It reads Mail's own envelope
-database and `.emlx` files directly, maintains an optional full-body search
-index, and can backfill bodies from your own Exchange or IMAP provider when
-Mail has not downloaded them. Sending, drafts and scheduling use explicitly
-configured identities; without an identity, every sending tool stays
-unavailable while reading continues to work.
+See [what you can do](../README.md) or [connect your assistant](getting-started.md).
+For individual commands and settings, jump to the [tool reference](#tool-reference)
+or [environment variables](#environment-variables-all-optional).
 
-## Install
+Apple Mail MCP reads Mail's database and `.emlx` files on your Mac. An optional
+local index lets you search inside messages. If you configure Exchange or
+IMAP, the server can fetch message bodies that Mail hasn't downloaded.
+Reading works without a sending identity.
 
-Each MCP server gets its own venv (same pattern as the sibling `*-mcp` repos):
+## Install from source
+
+Use Python 3.11 or later on a Mac with Mail configured. Follow the
+[Full Disk Access instructions](#macos-full-disk-access) before running setup.
 
 ```bash
-git clone https://github.com/parasxos/email-mcp && cd email-mcp
+git clone https://github.com/parasxos/apple-mail-mcp.git
+cd apple-mail-mcp
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+apple-mail-mcp setup
 ```
+
+The commands below assume this environment is active. `email-mcp`,
+`apple-mail-mcp` and `apple-mailbox-mcp` run the same program.
 
 ## Register with Claude Code
 
-Add to `~/.claude.json` (merge with whatever is already there) — point at the venv's installed entry point:
+To use this checkout, run `command -v apple-mail-mcp` in the active environment.
+Use that absolute path in the `apple-mail` entry under `mcpServers` in
+`~/.claude.json`. Keep any other entries.
 
 ```json
 {
   "mcpServers": {
     "apple-mail": {
       "type": "stdio",
-      "command": "/path/to/email-mcp/.venv/bin/email-mcp"
+      "command": "/path/to/apple-mail-mcp/.venv/bin/apple-mail-mcp",
+      "env": { "EMAIL_MCP_READ_ONLY": "1" }
     }
   }
 }
 ```
 
-Restart Claude Code and run `/mcp`. `apple-mail` should appear with 21 tools
-across search, sending, scheduling, triage and diagnostics; the complete list
-is in [Tool reference](#tool-reference). With `EMAIL_MCP_READ_ONLY=1`, only
-the 11 non-mutating mail tools register.
+Restart Claude Code and run `/mcp`. This configuration registers 11 tools
+for reading and diagnostics. Removing `EMAIL_MCP_READ_ONLY` and restarting
+exposes all [21 tools](#tool-reference), including sending and filing.
 
 ## Command-line status and recovery
 
@@ -58,21 +69,12 @@ the complete low-level diagnostic report use `email-mcp doctor`; safe managed
 repairs are previewed and applied with `email-mcp doctor --fix`. Raw scheduled
 record details remain available with `email-mcp dispatcher --status`.
 
-For a cautious first run, restrict an environment-configured identity to its
-own address by adding this flag to the server's `env` block:
+When testing sending with an environment-configured identity, set
+`EMAIL_MCP_SEND_ALLOW_ALL` to `"0"` in the server's `env` block and leave
+`EMAIL_MCP_SEND_ALLOWLIST` unset to restrict delivery to your own address.
+Keep SMTP credentials in Keychain or 1Password.
 
-```json
-    "apple-mail": {
-      "type": "stdio",
-      "command": "/path/to/email-mcp/.venv/bin/email-mcp",
-      "env": { "EMAIL_MCP_SEND_ALLOW_ALL": "0" }
-    }
-```
-
-`~/.claude.json` is machine-local and untracked. The flag is a safety policy,
-not a secret; SMTP credentials belong in Keychain or 1Password, never here.
-
-## macOS Full-Disk-Access
+## macOS Full Disk Access
 
 `~/Library/Mail` is gated by macOS. At startup the MCP server attempts a
 small read of the Envelope Index. Every tool response carries the observed
@@ -98,33 +100,30 @@ root just to record health. `history_available` tells whether persistence
 worked; CLI `doctor` reads this history without changing it. History contains
 host candidates, status and timestamps, never message content.
 
-## macOS Automation (needed only for `refresh_mail`)
+## macOS Automation
 
-`refresh_mail` nudges Mail.app to fetch new messages via AppleScript. This requires a second permission, separate from Full Disk Access:
+Searching and reading local mail need no Automation permission. To ask Mail
+to fetch new messages, apply a filing plan or create or delete a mailbox,
+the app that launches the server needs permission to control Mail.
+The `doctor` check can also trigger the permission prompt.
 
-System Settings → Privacy & Security → Automation → *your terminal app* → toggle **Mail** on.
-
-The first call surfaces the macOS prompt; until granted, `refresh_mail` returns `ok: false` with `error_code: -1743` and a clear message pointing at Privacy & Security. The other read tools don't need this permission.
+If `refresh_mail` returns `error_code: -1743`, open **System Settings →
+Privacy & Security → Automation**, expand the launching app, enable **Mail**
+and try again.
 
 ## Sending mail (`send_email` / `reply_email`)
 
-Two write tools compose the outgoing message (plain + minimal HTML) and
-deliver it. They deliberately do **not** go through Mail.app: its AppleScript
-compose path wraps the body in a collapsed `Apple-Mail-URLShareWrapperClass`
-blockquote that renders as an *empty* message in Outlook/Exchange (reproduced
-across six compose variants — it's the OS, not the script). Delivery runs over
-the sending identity's transport — out of the box, an existing SSH session to
-a CERN host (see [Identities & transports](#identities--transports) for SMTP
-and pipe lanes). A `Bcc`-to-self is added automatically so there's a
-searchable record (delivery leaves no Exchange *Sent* copy).
+Both tools compose plain text and HTML and send through the
+[configured identity](#identities--transports). This avoids a Mail
+AppleScript issue that can leave the message body blank in Outlook.
+By default, the server adds your address to Bcc.
 
-**Opt-in safety guard.** Sending is unrestricted by default (since
-2026-08-01); the client's per-send permission prompt is the everyday
-checkpoint. An identity that *declares* a restriction — an `allowlist`, or
-`allow_all = false` (env identity: `EMAIL_MCP_SEND_ALLOWLIST`, or
-`EMAIL_MCP_SEND_ALLOW_ALL=0`) — is restricted to that allowlist plus its
-own address, so a trial mistake can only reach you. A blocked send returns
-`{ok: false, error}` naming the address; it never leaves the machine.
+**Recipient limits.** Once you configure sending, the default identity
+settings allow any recipient. Your client controls permission prompts.
+Set `allow_all = false` on an identity to limit delivery to its own address
+and any addresses in its `allowlist`. For an identity defined in the
+environment, use `EMAIL_MCP_SEND_ALLOW_ALL=0` and `EMAIL_MCP_SEND_ALLOWLIST`.
+The server rejects blocked addresses before sending.
 
 **Who a reply goes to.** `reply_email` answers the original's `Reply-To`, or
 its sender; `reply_all` adds the original To and Cc. A reply to mail the
@@ -157,7 +156,7 @@ is attached with a MIME type guessed from its name (fallback
 of file bytes — base64 adds ~33% on the wire) and an over-budget call fails
 before anything is sent.
 
-**SSH prerequisite.** A live SSH `ControlMaster` socket to the send host.
+**For the SSH driver only.** Use a live SSH `ControlMaster` socket to the send host.
 Establish it yourself (any SSH login with
 `-o ControlMaster=yes -o ControlPath=~/.ssh/email-mcp-sock -o ControlPersist=4h`)
 and the tools reuse it. Optionally point `EMAIL_MCP_SSH_BOOTSTRAP` (or the
@@ -173,9 +172,8 @@ End-to-end send test (real delivery — use one of your own addresses first):
 email-mcp --send-test you@example.org
 ```
 
-Prints `{ok, message_id, to, cc, bcc, ...}`. A non-self address is refused
-only when the selected identity declares an allowlist or
-`allow_all = false`.
+Prints `{ok, message_id, to, cc, bcc, ...}`. The selected identity's
+recipient limits apply to the test too.
 
 ## Identities & transports
 
@@ -289,7 +287,9 @@ email-mcp --send-test you@gmail.com --from-identity gmail
 email-mcp --selftest
 ```
 
-Prints a small JSON summary (number of mailboxes, newest subject/from/date). If this works, the MCP server will work.
+This prints a JSON summary with the mailbox count and the newest message's
+subject, sender and date. Check access from your assistant separately if
+another app launches the server.
 
 To exercise `refresh_mail` end-to-end against the live Mail.app:
 
@@ -302,8 +302,7 @@ Prints `{ok, applescript_duration_ms, before, after, new_messages, ...}`. Exit c
 ## Run the test suite
 
 ```bash
-cd email-mcp
-pytest
+python -m pytest
 ```
 
 The tests build a fake `~/Library/Mail/V10` tree in `tmp_path` — they don't read your real mail.
@@ -336,7 +335,7 @@ The tests build a fake `~/Library/Mail/V10` tree in `tmp_path` — they don't re
 | `EMAIL_MCP_DELIVERY_CMD` | `/usr/sbin/sendmail` | Remote delivery command. |
 | `EMAIL_MCP_SSH_BOOTSTRAP` | *(empty)* | Optional command that re-establishes a cold socket headlessly (`tools/lxplus_mail_master.sh` is a documented example). |
 | `EMAIL_MCP_IDENTITIES` | `~/.email-mcp/identities.toml` | Identity routing file (see [Identities & transports](#identities--transports)); absent → one identity synthesized from the env vars above (needs `EMAIL_MCP_FROM_ADDR`). |
-| `EMAIL_MCP_FTS_ENABLED` | `1` | `0` disables FTS body hits in `search_emails` (snippet-only search). |
+| `EMAIL_MCP_FTS_ENABLED` | `1` | Set to `0` to search only subjects, senders and snippets in `search_emails`. |
 | `EMAIL_MCP_FTS_MAX_HITS` | `2000` | Cap on FTS rowid hits folded into one search (newest kept). |
 | `EMAIL_MCP_FTS_INLINE_BATCH` | `500` | Max documents the inline (search-time) incremental pass indexes. |
 | `EMAIL_MCP_FTS_INLINE_BUDGET` | `2.0` | Wall-clock budget (s) for the inline incremental pass. |
@@ -376,7 +375,7 @@ MCP wire revisions too, so existing stdio registrations do not need to change.
 
 | Tool | Purpose |
 |---|---|
-| `search_emails(query, from_addr?, to_addr?, mailbox?, account?, before?, after?, has_attachment?, unread_only?, limit?, offset?)` | Full-text search over subject + sender + snippet, plus AND filters. |
+| `search_emails(query?, from_addr?, to_addr?, mailbox?, account?, before?, after?, has_attachment?, unread_only?, limit?, offset?)` | Matches subjects, senders, snippets and indexed message bodies. All supplied filters must match. Check [body search coverage](#body-search-coverage-and-recovery) for gaps. |
 | `get_email(id)` | Full headers, plain-text and HTML body, attachment list for one message. |
 | `get_emails_batch(ids, view?)` | Full or metadata views for several message ids in one bounded call, with per-item errors. |
 | `get_thread(thread_id)` | All messages in the conversation, oldest first. |
@@ -477,8 +476,8 @@ database:
 - Authorization happens at **schedule time** (inside the MCP server, where
   your config lives); the dispatcher deliberately does not re-check — it
   runs under launchd's bare environment where identity policy is not loaded.
-- `email-mcp setup` installs the background sender and ends with a readiness
-  or guided-recovery handoff. Use `email-mcp status` for the normal overview.
+- `email-mcp setup` offers to install the background sender and checks
+  readiness. Use `email-mcp status` for the normal overview.
   Its direct operational commands are `email-mcp dispatcher --status`,
   `email-mcp dispatcher --install-launchd` and
   `email-mcp dispatcher --uninstall-launchd`; the log is at

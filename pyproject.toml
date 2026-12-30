@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "apple-mailbox-mcp"
 dynamic = ["version"]
-description = "Fast local MCP server for Apple Mail: search, read, triage, verified send. Works with Claude, Cursor, VS Code, or any MCP client."
+description = "Ask your AI assistant to search Apple Mail on your Mac, find attachments, follow conversations and preview inbox changes."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-keywords = ["apple-mail", "email", "mcp", "model-context-protocol"]
+keywords = ["apple-mail", "email", "mcp", "model-context-protocol", "macos", "email-search"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: MacOS X",
@@ -37,7 +37,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/parasxos/apple-mail-mcp"
-Documentation = "https://github.com/parasxos/apple-mail-mcp#readme"
+Documentation = "https://github.com/parasxos/apple-mail-mcp/blob/main/docs/getting-started.md"
 Issues = "https://github.com/parasxos/apple-mail-mcp/issues"
 Repository = "https://github.com/parasxos/apple-mail-mcp"
 

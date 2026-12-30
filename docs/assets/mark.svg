@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+  <title>Apple Mail MCP</title>
+  <rect x="1" y="1" width="94" height="94" rx="23" fill="#1649DF"/>
+  <path d="M15 27a8 8 0 0 1 7-4h52a8 8 0 0 1 7 4L51 49a5 5 0 0 1-6 0Z" fill="white"/>
+  <path d="M14 34 41 54a12 12 0 0 0 14 0l27-20v23L65 73H22a8 8 0 0 1-8-8Z" fill="#C5E6FF"/>
+  <path d="m18 72 24-17a12 12 0 0 0 12 0l24 17q-2 1-4 1H22q-2 0-4-1" fill="white"/>
+  <g stroke="#1649DF" stroke-width="16" fill="#1649DF" stroke-linecap="round">
+    <path d="m72 67 11 11"/>
+    <circle cx="61" cy="56" r="15"/>
+  </g>
+  <g stroke="#FFDA52" stroke-width="7" stroke-linecap="round">
+    <path d="m72 67 11 11"/>
+    <circle cx="61" cy="56" r="15"/>
+  </g>
+</svg>

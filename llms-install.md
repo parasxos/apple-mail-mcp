@@ -1,16 +1,24 @@
-# Installing apple-mail-mcp (for AI agents)
+# Install Apple Mail MCP in read-only mode
 
-Requirements: macOS with Mail.app configured. Python is not required separately when using uv.
+Start on a Mac with an account in Mail and `uvx` available. The PyPI package
+is `apple-mailbox-mcp`. Search runs on the Mac. The assistant receives the
+results and may share them with its model provider.
 
-1. Ensure the host terminal has Full Disk Access (System Settings > Privacy & Security > Full Disk Access). This cannot be granted programmatically; ask the user to toggle it, then restart the terminal.
-2. Install and run setup:
-   uvx apple-mailbox-mcp setup
-3. Register the server with the MCP client. Command: `uvx`, args: `["apple-mailbox-mcp"]`, transport: stdio.
-   Claude Code: claude mcp add --transport stdio --scope user apple-mail -- uvx apple-mailbox-mcp
-4. Verify: uvx apple-mailbox-mcp status
-   All checks green means ready. The doctor tool inside the server reports the same with fixes per red line.
+1. Ask the user to grant Full Disk Access to the terminal and the app that
+   launches the server in System Settings > Privacy & Security > Full Disk
+   Access. Quit and reopen those apps.
+2. Run `uvx apple-mailbox-mcp setup`. For a first read, leave the sending
+   address blank and decline both background jobs. The optional index lets
+   you search inside messages. Setup waits for the build if you choose it.
+3. Register `apple-mail` over stdio with command `uvx`, arguments
+   `["apple-mailbox-mcp"]` and environment `{"EMAIL_MCP_READ_ONLY":"1"}`.
+   Add this setting even if you skipped sending. The default configuration
+   includes tools that can move mail.
+4. Run `uvx apple-mailbox-mcp status`. Restart the client and call `doctor`
+   there to check Mail access from the app. Confirm that `search_emails` is
+   available and `send_email` and `triage_apply` are absent.
 
-Notes for agents:
-- The PyPI package name is apple-mailbox-mcp; the repo is apple-mail-mcp.
-- First body-index build on a large mailbox runs in background; search works immediately.
-- Read-only mode: set EMAIL_MCP_READ_ONLY=1 in the server env to disable all mutating tools.
+Diagnostics may prompt for Mail Automation. Basic search works without it.
+Read-only mode still allows local indexing, saving requested attachments and
+asking Mail to sync. See the [client examples](docs/getting-started.md#connect-your-assistant)
+and [tool reference](docs/reference.md#tool-reference).
