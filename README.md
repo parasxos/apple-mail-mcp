@@ -8,8 +8,8 @@
   </picture>
 </h1>
 
-**Ask your AI assistant to search Apple Mail on your Mac.** Start with a detail
-from the message, even if you’ve forgotten the sender and subject.
+**Superfast search for Apple Mail on your Mac.** Ask your AI assistant to
+find a message, even if all you remember is one line.
 
 > **You** &nbsp; Which hotel said we could arrive after midnight? Find the booking number.
 >
@@ -63,9 +63,6 @@ Filing and drafting require write access. Saving drafts also needs a connected
 Exchange account. With a sending address configured, you can
 [send or schedule replies](https://github.com/parasxos/apple-mail-mcp/blob/main/docs/reference.md#scheduled-send-schedule_email--list_scheduled--cancel_scheduled).
 Your assistant controls approval prompts.
-
-On one Mac with 266,238 messages, [local searches took 145 to 181 ms at the median](https://github.com/parasxos/apple-mail-mcp/blob/main/docs/benchmarks.md#searching-the-whole-store).
-Your assistant takes additional time to answer.
 
 [Troubleshooting](https://github.com/parasxos/apple-mail-mcp/blob/main/docs/getting-started.md#troubleshooting)
 · [Tool reference](https://github.com/parasxos/apple-mail-mcp/blob/main/docs/reference.md#tool-reference)

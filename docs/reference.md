@@ -1,8 +1,9 @@
 # Apple Mail MCP reference
 
 See [what you can do](../README.md) or [connect your assistant](getting-started.md).
-For individual commands and settings, jump to the [tool reference](#tool-reference)
-or [environment variables](#environment-variables-all-optional).
+Jump to the [tool reference](#tool-reference),
+[environment variables](#environment-variables-all-optional) or
+[search benchmarks](benchmarks.md#searching-the-whole-store).
 
 Apple Mail MCP reads Mail's database and `.emlx` files on your Mac. An optional
 local index lets you search inside messages. If you configure Exchange or

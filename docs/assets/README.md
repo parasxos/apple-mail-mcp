@@ -4,7 +4,7 @@
 
 **GitHub description**
 
-Ask your AI assistant to search Apple Mail on your Mac. Find an old booking, get the right attachment or review a filing plan.
+Superfast search for Apple Mail on your Mac. Ask your AI assistant to find a receipt, an attachment or the decision buried in a long thread.
 
 **Topics**
 
