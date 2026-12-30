@@ -12,9 +12,11 @@ from __future__ import annotations
 import email
 import email.policy
 import email.utils
+import functools
 import hashlib
 import html
 import html.parser
+import json
 import os
 import re
 import sqlite3
@@ -111,6 +113,72 @@ def _connect_readonly(db_path: Path, *, check_same_thread: bool = True) -> sqlit
     return conn
 
 
+_ADDRESSES_LIKE = (
+    "SELECT ROWID FROM addresses "
+    "WHERE address LIKE ? ESCAPE '\\' OR comment LIKE ? ESCAPE '\\'")
+
+
+def _all_of(filters: list[tuple[str, str, list]]) -> tuple[str, list]:
+    """The AND of (reason, clause, params) filters, and its params."""
+    return (" AND ".join(clause for _, clause, _ in filters) or "1",
+            [arg for _, _, args in filters for arg in args])
+
+
+_DATE = 4  # date_unix in a _base_select row
+
+_RECIPIENTS_OF_LIST = """
+    SELECT r.message, r.type, a.address, a.comment
+      FROM recipients r JOIN addresses a ON a.ROWID = r.address
+     WHERE r.message IN (SELECT value FROM json_each(?))
+     ORDER BY r.message, r.position"""
+# CROSS JOIN fixes the order: from the conversation, through indexes alone.
+_RECIPIENTS_OF_CONVERSATION = """
+    SELECT r.message, r.type, a.address, a.comment
+      FROM messages m
+      CROSS JOIN recipients r ON r.message = m.ROWID
+      CROSS JOIN addresses a ON a.ROWID = r.address
+     WHERE m.conversation_id = ?
+     ORDER BY m.ROWID, r.position"""
+
+
+class _TextMatch:
+    """search()'s text match: the term in a message's subject, sender or
+    snippet, or its body among the index's hits. The same test in two
+    directions, for a few messages or for the whole store."""
+
+    def __init__(self, term: str, body_hits: list[int]) -> None:
+        self._like = f"%{term}%"
+        self._hits = json.dumps(body_hits)
+
+    def per_message(self, snippets: bool) -> tuple[str, str, list]:
+        """Look up each message's text. Needs _BASE_FROM's joins."""
+        parts = ["s.subject LIKE ? ESCAPE '\\'",
+                 "a.address LIKE ? ESCAPE '\\'",
+                 "a.comment LIKE ? ESCAPE '\\'"]
+        if snippets:
+            parts.append("EXISTS(SELECT 1 FROM summaries su WHERE "
+                         "su.ROWID = m.summary AND su.summary LIKE ? ESCAPE '\\')")
+        args = [self._like] * len(parts)
+        parts.append("m.ROWID IN (SELECT value FROM json_each(?))")
+        return "text", f"({' OR '.join(parts)})", [*args, self._hits]
+
+    def from_text(self, snippets: bool) -> tuple[str, str, list]:
+        """Find the matching texts, then their messages. Mail stores each
+        distinct subject, address and snippet once, so this reads far less
+        than one lookup per message."""
+        parts = ["SELECT ROWID FROM messages WHERE subject IN "
+                 "(SELECT ROWID FROM subjects WHERE subject LIKE ? ESCAPE '\\')",
+                 f"SELECT ROWID FROM messages WHERE sender IN ({_ADDRESSES_LIKE})"]
+        args = [self._like] * 3
+        if snippets:
+            parts.append("SELECT ROWID FROM messages WHERE summary IN "
+                         "(SELECT ROWID FROM summaries WHERE summary LIKE ? ESCAPE '\\')")
+            args.append(self._like)
+        parts.append("SELECT value FROM json_each(?)")
+        return ("text", f"m.ROWID IN ({' UNION '.join(parts)})",
+                [*args, self._hits])
+
+
 class _WorkerSlot:
     """One worker thread's Envelope Index connection and request stash.
 
@@ -156,6 +224,7 @@ class AppleMailSource:
         self._local = threading.local()
         self._columns = self._probe_columns()
         self._fts_index = None  # lazy — see _fts()
+        self._data_dirs: dict[str, Path] = {}  # see _emlx_path()
 
     # ------------------------------------------------------------------ #
     # per-worker state                                                   #
@@ -200,6 +269,12 @@ class AppleMailSource:
     def _conn(self) -> sqlite3.Connection:
         """Read-only Envelope Index connection, one per thread."""
         return self._slot().conn
+
+    def _tuples(self, sql: str, args: tuple) -> sqlite3.Cursor:
+        """Run a query whose rows are unpacked, not read by name."""
+        cursor = self._conn.cursor()
+        cursor.row_factory = None
+        return cursor.execute(sql, args)
 
     @property
     def _last_fts(self) -> dict | None:
@@ -405,54 +480,43 @@ class AppleMailSource:
     # row → EmailRef                                                     #
     # ------------------------------------------------------------------ #
 
-    def _row_to_ref(self, row: sqlite3.Row) -> EmailRef:
-        # `row` must have: rowid, subject, sender_addr, sender_name,
-        # date_unix, mailbox_url, read, has_attachment, conversation_id, snippet
-        from_addr = mailbox(row["sender_name"], row["sender_addr"])
-
-        to_list, cc_list = self._recipients_for(row["rowid"])
-        mbox_url = row["mailbox_url"] or ""
-        date_unix = row["date_unix"] or 0
-        ts = datetime.fromtimestamp(date_unix, tz=timezone.utc) if date_unix else datetime.fromtimestamp(0, tz=timezone.utc)
-
-        return EmailRef(
-            id=str(row["rowid"]),
-            subject=row["subject"] or "",
-            from_addr=from_addr,
-            to=to_list,
-            cc=cc_list,
-            date=ts,
-            mailbox=mailbox_name(mbox_url) if mbox_url else "",
-            account=account_label(mbox_url) if mbox_url else "",
-            snippet=row["snippet"] or "",
-            unread=not bool(row["read"]),
-            has_attachment=bool(row["has_attachment"]),
-            thread_id=str(row["conversation_id"]) if row["conversation_id"] else "",
-        )
-
-    def _recipients_for(self, message_rowid: int) -> tuple[list[str], list[str]]:
-        cur = self._conn.cursor()
-        rows = cur.execute(
-            """
-            SELECT r.type AS rtype, a.address AS addr, a.comment AS name
-              FROM recipients r
-              JOIN addresses a ON a.ROWID = r.address
-             WHERE r.message = ?
-             ORDER BY r.position
-            """,
-            (message_rowid,),
-        ).fetchall()
-        to_list: list[str] = []
-        cc_list: list[str] = []
-        for r in rows:
-            display = mailbox(r["name"], r["addr"])
-            if r["rtype"] == _RECIPIENT_CC:
-                cc_list.append(display)
-            elif r["rtype"] == _RECIPIENT_BCC:
+    def _refs(self, rows: list[tuple],
+              conversation: int | None = None) -> list[EmailRef]:
+        """EmailRefs for _base_select rows, whose column order this
+        unpacks. `conversation` when the rows are all of one: their
+        recipients are then found by it, not by a list of messages."""
+        recipients: dict[int, tuple[list[str], list[str]]] = {
+            row[0]: ([], []) for row in rows}
+        found = (
+            self._tuples(_RECIPIENTS_OF_LIST, (json.dumps(list(recipients)),))
+            if conversation is None else
+            self._tuples(_RECIPIENTS_OF_CONVERSATION, (conversation,)))
+        for message, kind, address, name in found:
+            # A message can join the conversation between the two reads.
+            if kind == _RECIPIENT_BCC or message not in recipients:
                 continue
-            else:  # _RECIPIENT_TO and anything else (defensive default)
-                to_list.append(display)
-        return to_list, cc_list
+            # _RECIPIENT_TO and anything else (defensive default) is a To.
+            recipients[message][kind == _RECIPIENT_CC].append(
+                mailbox(name, address))
+        out = []
+        for (rowid, subject, sender_addr, sender_name, date_unix, mbox_url,
+             read, has_attachment, conversation_id, snippet) in rows:
+            to_list, cc_list = recipients[rowid]
+            out.append(EmailRef(
+                id=str(rowid),
+                subject=subject or "",
+                from_addr=mailbox(sender_name, sender_addr),
+                to=to_list,
+                cc=cc_list,
+                date=datetime.fromtimestamp(date_unix or 0, timezone.utc),
+                mailbox=mailbox_name(mbox_url) if mbox_url else "",
+                account=account_label(mbox_url) if mbox_url else "",
+                snippet=snippet or "",
+                unread=not read,
+                has_attachment=bool(has_attachment),
+                thread_id=str(conversation_id) if conversation_id else "",
+            ))
+        return out
 
     # ------------------------------------------------------------------ #
     # base SQL builders                                                  #
@@ -467,6 +531,7 @@ class AppleMailSource:
               JOIN mailboxes mb ON mb.ROWID = m.mailbox
     """
 
+    @functools.cached_property
     def _base_select(self) -> str:
         # `summary` column (linked to summaries table) gives a free snippet.
         snippet_sql = (
@@ -490,6 +555,10 @@ class AppleMailSource:
                 {snippet_sql} AS snippet
         """ + self._BASE_FROM
 
+    @functools.cached_property
+    def _select_conversation(self) -> str:
+        return self._base_select + " WHERE m.conversation_id = ?"
+
     # ------------------------------------------------------------------ #
     # EmailSource methods                                                #
     # ------------------------------------------------------------------ #
@@ -506,10 +575,9 @@ class AppleMailSource:
             f"""
             SELECT mb.url AS url, mb.total_count AS total_count,
                    mb.unread_count AS unread_count,
-                   COUNT(m.ROWID) AS local_count
+                   (SELECT COUNT(*) FROM messages m
+                     WHERE m.mailbox = mb.ROWID {deleted}) AS local_count
               FROM mailboxes mb
-              LEFT JOIN messages m ON m.mailbox = mb.ROWID {deleted}
-             GROUP BY mb.ROWID
              ORDER BY mb.total_count DESC
             """
         ).fetchall()
@@ -527,11 +595,7 @@ class AppleMailSource:
         ]
 
     def search(self, q: SearchQuery) -> list[EmailRef]:
-        sql = self._base_select()
-        where: list[str] = []
-        params: list[object] = []
-
-        # FTS body hits fold into the query OR-group below. The inline
+        # FTS body hits fold into the text match below. The inline
         # incremental pass is bounded (batch/budget) and best-effort — any
         # failure is logged and search proceeds on the index as-is.
         fts_rowids: list[int] = []
@@ -549,39 +613,145 @@ class AppleMailSource:
         report = self._fts_report(idx, fts_rowids, fts_capped)
         self._last_fts = report
 
-        if q.query:
-            term = _like_escape(q.query)
-            clause = (
-                "(s.subject LIKE ? ESCAPE '\\' "
-                "OR a.address LIKE ? ESCAPE '\\' "
-                "OR a.comment LIKE ? ESCAPE '\\' "
-                "OR EXISTS(SELECT 1 FROM summaries su WHERE su.ROWID = m.summary AND su.summary LIKE ? ESCAPE '\\')"
-            )
-            params.extend([f"%{term}%"] * 4)
-            if fts_rowids:
-                clause += f" OR m.ROWID IN ({','.join('?' * len(fts_rowids))})"
-                params.extend(fts_rowids)
-            where.append(clause + ")")
-
         filters = self._search_filters(q)
-        for _reason, clause, args in filters:
-            where.append(clause)
-            params.extend(args)
-
-        date_col = "date_sent" if self._have("messages", "date_sent") else "date_received"
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += f" ORDER BY m.{date_col} DESC LIMIT ? OFFSET ?"
-        limit = max(1, int(q.limit))
-        offset = max(0, int(q.offset))
-        params.extend([limit, offset])
-
-        cur = self._conn.cursor()
-        rows = cur.execute(sql, params).fetchall()
+        text = _TextMatch(_like_escape(q.query), fts_rowids) if q.query else None
+        rowids = self._newest(
+            [f for f in filters if f[0] not in self._PER_MESSAGE],
+            [f for f in filters if f[0] in self._PER_MESSAGE],
+            max(1, int(q.limit)), max(0, int(q.offset)), text)
         if fts_rowids:
             report.update(self._account_hits(
-                fts_rowids, {int(r["rowid"]) for r in rows}, filters))
-        return [self._row_to_ref(r) for r in rows]
+                fts_rowids, set(rowids), filters))
+        return self._load(rowids)
+
+    # ------------------------------------------------------------------ #
+    # newest-first selection                                             #
+    # ------------------------------------------------------------------ #
+
+    # Filters that look something up for every message they are asked about.
+    # The others read only the message's own row.
+    _PER_MESSAGE = frozenset({"has_attachment", "to_addr", "archived"})
+    # Filters that can leave most of the store in place. Any other can be
+    # answered from an index.
+    _BROAD = frozenset({"deleted", "after", "before", "trash"})
+    # About how many of the newest messages are tried before the whole store.
+    _WINDOW = 4000
+    # Up to this many rows, looking up each message's text costs less than
+    # searching every text (measured on a store of 263,000 messages).
+    _FEW = 60000
+
+    def _newest(
+            self, row_filters: list[tuple[str, str, list]],
+            message_filters: list[tuple[str, str, list]],
+            limit: int, offset: int, text: "_TextMatch | None" = None,
+    ) -> list[int]:
+        """ROWIDs of one page, newest first, of the messages that pass every
+        filter and the text match.
+
+        Mail has no index on the date a listing is ordered by, and looking
+        up the text of the whole store is most of a search's work. Every
+        route below gives the same page. They differ in where they start,
+        and the first that starts from few rows is taken: the messages a
+        filter leaves, the newest messages, the recipients, the texts."""
+        checks = list(message_filters)
+        if text:
+            checks.append(text.per_message(self._snippets))
+        everything = [*row_filters, *checks]
+
+        def page(filters: list, scan: str = "NOT INDEXED") -> list[int]:
+            # NOT INDEXED leaves the store in its own order, or the ROWIDs
+            # a filter lists: the planner knows no sizes, and the index it
+            # would pick (on `deleted`, on a common sender) is a detour.
+            where, args = _all_of(filters)
+            base = self._BASE_FROM.replace("messages m", f"messages m {scan}", 1)
+            return [int(r[0]) for r in self._conn.execute(
+                f"SELECT m.ROWID {base} WHERE {where} "
+                f"ORDER BY m.{self._date_col} DESC, m.ROWID DESC "
+                "LIMIT ? OFFSET ?", [*args, limit, offset])]
+
+        for reason, clause, args in row_filters:
+            if reason in self._BROAD:
+                continue
+            if reason == "unread_only" and self._have("messages", "deleted"):
+                clause += " AND m.deleted = 0"  # Mail's index on unread mail
+            if self._few(f"SELECT 1 FROM messages m WHERE {clause}", args):
+                # The plus keeps the planner off the index on `deleted`.
+                return page([
+                    (name, "+" + test if name == "deleted"
+                     and reason != "unread_only" else test, values)
+                    for name, test, values in everything], "")
+
+        # Whatever matches since some date precedes every match before it, so
+        # a page filled from there is final.
+        dates = {reason: args[0] for reason, _, args in row_filters
+                 if reason in ("after", "before")}
+        since = self._window_start(
+            max(self._WINDOW, 2 * (offset + limit)), dates.get("before"))
+        if since is not None:
+            window = ("window", f"m.{self._date_col} >= ?", [since])
+            found = page([window, *everything])
+            if len(found) == limit or dates.get("after", since - 1) >= since:
+                return found
+        if dates and self._few(
+                "SELECT 1 FROM messages WHERE date_received >= ? "
+                "AND date_received < ?",
+                [dates.get("after", 0), dates.get("before", 1 << 62)]):
+            return page(everything)
+
+        to_args = next((args for reason, _, args in message_filters
+                        if reason == "to_addr"), None)
+        if to_args and self._few(
+                "SELECT 1 FROM recipients "
+                f"WHERE address IN ({_ADDRESSES_LIKE})", to_args):
+            return page([
+                ("to_addr", "m.ROWID IN (SELECT message FROM recipients "
+                 f"WHERE address IN ({_ADDRESSES_LIKE}))", to_args),
+                *(f for f in everything if f[0] != "to_addr")])
+        if text:
+            return page([*row_filters, *message_filters,
+                         text.from_text(self._snippets)])
+        return page(everything)
+
+    def _few(self, select: str, args: list) -> bool:
+        """Whether a query has at most _FEW rows. It stops counting there,
+        so ask about one indexed filter: a second would be read past."""
+        return self._conn.execute(
+            f"SELECT COUNT(*) FROM ({select} LIMIT ?)",
+            [*args, self._FEW + 1]).fetchone()[0] <= self._FEW
+
+    def _window_start(self, size: int, before: int | None) -> int | None:
+        """A date with about `size` messages between it and `before` (or
+        now), None when there are fewer. Read off the received date, which
+        Mail does index: it only sizes the window, the sent date decides."""
+        row = self._conn.execute(
+            "SELECT date_received FROM messages "
+            + ("WHERE date_received < ? " if before is not None else "")
+            + "ORDER BY date_received DESC LIMIT 1 OFFSET ?",
+            (size,) if before is None else (before, size)).fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+
+    def _load(self, rowids: list[int]) -> list[EmailRef]:
+        """The listed messages' refs, in the order given."""
+        rows = {row[0]: row for row in self._tuples(
+            self._base_select
+            + " WHERE m.ROWID IN (SELECT value FROM json_each(?))",
+            (json.dumps(rowids),))}
+        return self._refs([rows[rowid] for rowid in rowids if rowid in rows])
+
+    @property
+    def _date_col(self) -> str:
+        return ("date_sent" if self._have("messages", "date_sent")
+                else "date_received")
+
+    @property
+    def _snippets(self) -> bool:
+        return (self._have("messages", "summary")
+                and self._have("summaries", "summary"))
+
+    def _mailbox_ids_like(self, pattern: str) -> str:
+        """The mailboxes whose url matches, as an SQL list of ROWIDs."""
+        return ",".join(str(int(r[0])) for r in self._conn.execute(
+            "SELECT ROWID FROM mailboxes WHERE url LIKE ?", (pattern,)))
 
     def _search_filters(self, q: SearchQuery) -> list[tuple[str, str, list]]:
         """search()'s AND filters as (reason, SQL clause, params), cheapest
@@ -615,21 +785,25 @@ class AppleMailSource:
                 ))
 
         if q.mailbox:
-            out.append(("mailbox", "mb.url LIKE ?",
-                        [f"%/{urllib.parse.quote(q.mailbox)}%"]))
+            ids = self._mailbox_ids_like(f"%/{urllib.parse.quote(q.mailbox)}%")
+            out.append(("mailbox", f"m.mailbox IN ({ids})", []))
 
         if q.account:
-            out.append(("account", "mb.url LIKE ?", [f"%//{q.account}/%"]))
+            ids = self._mailbox_ids_like(f"%//{q.account}/%")
+            out.append(("account", f"m.mailbox IN ({ids})", []))
 
         if q.from_addr:
             if q.from_exact:
-                out.append(("from_addr", "a.address = ? COLLATE NOCASE",
-                            [q.from_addr]))
+                out.append((
+                    "from_addr",
+                    "m.sender IN (SELECT ROWID FROM addresses "
+                    "WHERE address = ? COLLATE NOCASE)",
+                    [q.from_addr]))
             else:
                 esc = _like_escape(q.from_addr)
                 out.append((
                     "from_addr",
-                    "(a.address LIKE ? ESCAPE '\\' OR a.comment LIKE ? ESCAPE '\\')",
+                    f"m.sender IN ({_ADDRESSES_LIKE})",
                     [f"%{esc}%", f"%{esc}%"],
                 ))
 
@@ -646,10 +820,8 @@ class AppleMailSource:
             esc = _like_escape(q.to_addr)
             out.append((
                 "to_addr",
-                "EXISTS(SELECT 1 FROM recipients r2 "
-                "JOIN addresses a2 ON a2.ROWID = r2.address "
-                "WHERE r2.message = m.ROWID "
-                "AND (a2.address LIKE ? ESCAPE '\\' OR a2.comment LIKE ? ESCAPE '\\'))",
+                "EXISTS(SELECT 1 FROM recipients r2 WHERE r2.message = m.ROWID "
+                f"AND r2.address IN ({_ADDRESSES_LIKE}))",
                 [f"%{esc}%", f"%{esc}%"],
             ))
         return out
@@ -721,11 +893,12 @@ class AppleMailSource:
         account: str | None,
         limit: int,
     ) -> list[EmailRef]:
-        # Scoped call → delegate to search (existing per-mailbox semantics).
+        limit = max(1, int(limit))
+        # Scoped call → search's per-mailbox semantics, without the index
+        # report only a search needs.
         if mailbox or account:
-            return self.search(
-                SearchQuery(mailbox=mailbox, account=account, limit=limit, offset=0)
-            )
+            return self._load(self._newest(self._search_filters(
+                SearchQuery(mailbox=mailbox, account=account)), [], limit, 0))
 
         # Unscoped → return Mail.app's "All Inboxes" unified view: union of
         # native Inbox folders + Gmail All Mail, minus messages auto-filed
@@ -735,31 +908,20 @@ class AppleMailSource:
         if not inbox_ids:
             return []
         local_ids = self._local_archive_ids()
-        has_gmid = self._have("messages", "global_message_id")
-        date_col = "date_sent" if self._have("messages", "date_sent") else "date_received"
-
-        sql = self._base_select() + (
-            f" WHERE m.mailbox IN ({','.join('?' * len(inbox_ids))})"
-        )
-        params: list[object] = list(inbox_ids)
+        row_filters = [
+            ("mailbox", f"m.mailbox IN ({','.join('?' * len(inbox_ids))})",
+             list(inbox_ids))]
         if self._have("messages", "deleted"):
-            sql += " AND m.deleted = 0"
-        if local_ids and has_gmid:
-            sql += (
-                " AND NOT EXISTS ("
-                "   SELECT 1 FROM messages m2"
-                "    WHERE m2.global_message_id = m.global_message_id"
-                f"      AND m2.mailbox IN ({','.join('?' * len(local_ids))})"
-                " )"
-            )
-            params.extend(local_ids)
-        sql += f" ORDER BY m.{date_col} DESC LIMIT ?"
-        params.append(max(1, int(limit)))
-
-        return [
-            self._row_to_ref(r)
-            for r in self._conn.execute(sql, params).fetchall()
-        ]
+            row_filters.append(("deleted", "m.deleted = 0", []))
+        message_filters = []
+        if local_ids and self._have("messages", "global_message_id"):
+            message_filters.append((
+                "archived",
+                "NOT EXISTS (SELECT 1 FROM messages m2"
+                " WHERE m2.global_message_id = m.global_message_id"
+                f" AND m2.mailbox IN ({','.join('?' * len(local_ids))}))",
+                list(local_ids)))
+        return self._load(self._newest(row_filters, message_filters, limit, 0))
 
     def thread(self, thread_id: str) -> list[EmailRef]:
         try:
@@ -768,10 +930,9 @@ class AppleMailSource:
             return []
         if not self._have("messages", "conversation_id"):
             return []
-        date_col = "date_sent" if self._have("messages", "date_sent") else "date_received"
-        sql = self._base_select() + f" WHERE m.conversation_id = ? ORDER BY m.{date_col} ASC"
-        cur = self._conn.cursor()
-        return [self._row_to_ref(r) for r in cur.execute(sql, (tid,)).fetchall()]
+        rows = self._tuples(self._select_conversation, (tid,)).fetchall()
+        rows.sort(key=lambda row: (row[_DATE] or 0, row[0]))
+        return self._refs(rows, tid)
 
     def get(self, id: str) -> Email:
         try:
@@ -780,19 +941,18 @@ class AppleMailSource:
             raise ValueError(f"invalid message id {id!r}") from e
 
         cur = self._conn.cursor()
-        sql = self._base_select() + " WHERE m.ROWID = ?"
+        sql = self._base_select + " WHERE m.ROWID = ?"
         row = cur.execute(sql, (rowid,)).fetchone()
         if row is None:
             raise LookupError(f"message {rowid} not found in Envelope Index")
-        ref = self._row_to_ref(row)
+        ref = self._refs([row])[0]
         mailbox_url = row["mailbox_url"] or ""
         flagged = bool(
             cur.execute("SELECT flagged FROM messages WHERE ROWID = ?", (rowid,)).fetchone()[0]
         ) if self._have("messages", "flagged") else False
 
         try:
-            emlx_path = find_emlx_path(
-                mailbox_data_dir(self._mail_dir, mailbox_url), rowid)
+            emlx_path = self._emlx_path(mailbox_url, rowid)
         except FileNotFoundError:
             emlx_path = None
         partial = emlx_path is not None and emlx_path.name.endswith(".partial.emlx")
@@ -858,6 +1018,18 @@ class AppleMailSource:
             body_source=body_source,
         )
 
+    def _emlx_path(self, mailbox_url: str, rowid: int) -> Path | None:
+        """The message's file. A mailbox's folder is looked up once, and
+        again whenever the message is not under the remembered one."""
+        known = self._data_dirs.get(mailbox_url)
+        if known is not None:
+            path = find_emlx_path(known, rowid)
+            if path is not None:
+                return path
+        found = mailbox_data_dir(self._mail_dir, mailbox_url)
+        self._data_dirs[mailbox_url] = found
+        return find_emlx_path(found, rowid)
+
     def attachment(self, id: str, attachment_id: str) -> AttachmentBlob:
         try:
             rowid = int(id)
@@ -871,8 +1043,7 @@ class AppleMailSource:
         ).fetchone()
         if row is None:
             raise LookupError(f"message {rowid} not found")
-        emlx_path = find_emlx_path(
-            mailbox_data_dir(self._mail_dir, row["url"] or ""), rowid)
+        emlx_path = self._emlx_path(row["url"] or "", rowid)
         if emlx_path is None:
             raise FileNotFoundError(f"no local .emlx for message {rowid}")
 
@@ -1122,12 +1293,116 @@ def _decode_part_text(part: email.message.Message) -> str:
         return payload.decode("utf-8", errors="replace")
 
 
+class _ReadPolicy(email.policy.EmailPolicy):
+    """The default policy, parsing each MIME header value once. The
+    standard library parses Content-Type and its neighbours again on every
+    question about a part, several times per part. The header it returns is
+    immutable, so one parse serves them all."""
+
+    def header_fetch_parse(self, name, value):
+        if name.lower() in _REPEATED_HEADERS and not hasattr(value, "name"):
+            return _repeated_header(name, value)
+        return super().header_fetch_parse(name, value)
+
+
+# The headers whose few values recur, within a message and between them.
+_REPEATED_HEADERS = frozenset({
+    "content-type", "content-disposition", "content-transfer-encoding",
+    "mime-version"})
+_READ_POLICY = _ReadPolicy()
+
+
+@functools.lru_cache(maxsize=512)
+def _repeated_header(name: str, value: str):
+    return email.policy.default.header_fetch_parse(name, value)
+
+
+# Header names the standard library parses into structure. It takes any
+# other value as free text.
+_STRUCTURED_HEADERS = frozenset(
+    email.policy.default.header_factory.registry) - {"subject"}
+
+
+# Structured values in their usual form, whose parse is known without
+# running it. Anything outside these patterns goes to the parser.
+_WORD = r"[A-Za-z0-9_'+=-]+"
+_ADDRESS = rf"{_WORD}(?:\.{_WORD})*@{_WORD}(?:\.{_WORD})*"
+_USUAL_MESSAGE_ID = re.compile(rf"<{_ADDRESS}>")
+_USUAL_MAILBOX = re.compile(
+    rf"""(?:(?:"([A-Za-z0-9_'+=(),.:@/-]+(?:\ [A-Za-z0-9_'+=(),.:@/-]+)*)"
+            |({_WORD}(?:\ {_WORD})*))\ <({_ADDRESS})>
+         |<?({_ADDRESS})>?)(?:,\s*(?=\S)|$)""", re.VERBOSE)
+_USUAL_DATE = re.compile(
+    r"(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?\d{1,2} "
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"(?:19|20)\d\d \d\d:\d\d:\d\d (?:[+-]\d{4}(?: \([A-Z]{1,5}\))?|GMT)")
+_ADDRESS_HEADERS = frozenset({"from", "to", "cc", "reply-to", "sender"})
+
+
+def _usual_mailboxes(value: str) -> str | None:
+    """`Name <user@host>, ...` as the parser writes it back: one space
+    after each comma, quotes only on the names that need them. None when
+    any part has another form."""
+    out, at = [], 0
+    while at < len(value):
+        found = _USUAL_MAILBOX.match(value, at)
+        if found is None:
+            return None
+        quoted, name, address, bare = found.groups()
+        if bare:
+            if (value[found.start()] == "<") != (">" in found[0]):
+                return None
+            out.append(bare)
+        else:
+            out.append(f"{name or _quoted_if_needed(quoted)} <{address}>")
+        at = found.end()
+    return ", ".join(out) or None
+
+
+def _quoted_if_needed(name: str) -> str:
+    return name if _NAME_SPECIALS.isdisjoint(name) else f'"{name}"'
+
+
+_NAME_SPECIALS = frozenset('()<>[]:;@\\,."')
+
+
+def _usual_text(kind: str, value: str) -> str | None:
+    """A structured header's text when its value has the usual form."""
+    if kind in _ADDRESS_HEADERS:
+        return _usual_mailboxes(value)
+    if kind == "date" and _USUAL_DATE.fullmatch(value):
+        try:
+            return email.utils.format_datetime(
+                email.utils.parsedate_to_datetime(value))
+        except ValueError:
+            return None
+    if kind == "message-id" and _USUAL_MESSAGE_ID.fullmatch(value):
+        return value
+    return None
+
+
+def _header_text(name: str, value: str) -> str:
+    """str() of the parsed header, without the parse where the result is
+    known: free text with no encoded word gives itself less its line breaks
+    (most headers of a message, and the longest), and the usual addresses,
+    dates and message ids are written as above."""
+    kind = name.lower()
+    if kind not in _STRUCTURED_HEADERS:
+        if "=?" not in value and value.isascii():
+            return value.replace("\r", "").replace("\n", "")
+    elif kind not in _REPEATED_HEADERS:
+        text = _usual_text(kind, value.replace("\r", "").replace("\n", ""))
+        if text is not None:
+            return text
+    return str(_READ_POLICY.header_fetch_parse(name, value))
+
+
 def _parse_emlx(path: Path, max_body: int) -> dict:
     raw = _read_emlx_bytes(path)
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    msg = email.message_from_bytes(raw, policy=_READ_POLICY)
 
     try:
-        headers = {k: str(v) for k, v in msg.items()}
+        headers = {k: _header_text(k, v) for k, v in msg.raw_items()}
     except Exception:
         # CPython's modern header parser can itself crash on hostile
         # values — measured: a truncated, never-closed Message-ID
@@ -1186,7 +1461,7 @@ def _parse_emlx(path: Path, max_body: int) -> dict:
 def _parse_emlx_parts(path: Path) -> dict[str, dict]:
     """Return {path_id: {bytes, name, mime}} for every attachment-like part."""
     raw = _read_emlx_bytes(path)
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    msg = email.message_from_bytes(raw, policy=_READ_POLICY)
     out: dict[str, dict] = {}
     for path_id, _part, att in _walk(msg):
         if att is not None:

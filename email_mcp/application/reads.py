@@ -1,8 +1,6 @@
 """Read, search, attachment, and refresh use cases."""
 from __future__ import annotations
 
-from dataclasses import asdict
-
 from ..domain.errors import InvalidInput
 from ..domain.mail import EmailSource
 from .models import (
@@ -88,7 +86,7 @@ class ReadUseCases:
                 or query_lower in hit.snippet.lower()
             )
             results.append(SearchHit(
-                **asdict(hit),
+                **vars(hit),
                 body_match=hit.id in hit_ids and not visible,
             ))
         notes = (

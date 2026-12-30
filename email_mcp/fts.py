@@ -92,6 +92,8 @@ _TRANSLATE_CHUNK = 100  # EWS ids per translateExchangeIds call
 # is the doc's problem, not the identity's) but still caps out.
 _IDENT_FAIL_FAST = 3
 _IDENT_ERROR_CAP = 25
+# docs.source values other than `local`: a body a server gave, or why not.
+_REMOTE_SOURCES = ("graph", "imap", "graph_none", "graph_miss", "imap_miss")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -233,23 +235,28 @@ class FtsIndex:
             return out
         try:
             conn.execute("BEGIN")
-            counts = {
-                r["status"]: int(r["n"])
-                for r in conn.execute(
-                    "SELECT status, COUNT(*) AS n FROM docs GROUP BY status"
-                )
-            }
+            # Runs on every search. Nearly every doc is `indexed`, so count
+            # the others through docs_status and take the rest from the
+            # total: grouping all of them reads the whole index.
+            counts = {r[0]: int(r[1]) for r in conn.execute(
+                "SELECT status, COUNT(*) FROM docs "
+                "WHERE status < 'indexed' GROUP BY status UNION ALL "
+                "SELECT status, COUNT(*) FROM docs "
+                "WHERE status > 'indexed' GROUP BY status")}
+            total = int(conn.execute("SELECT COUNT(*) FROM docs").fetchone()[0])
+            counts["indexed"] = total - sum(counts.values())
             for key in ("indexed", "partial", "missing", "error"):
                 out["docs"][key] = counts.get(key, 0)
-            out["docs"]["total"] = sum(counts.values())
+            out["docs"]["total"] = total
             out["docs"]["local_retry_exhausted"] = int(conn.execute(
                 "SELECT COUNT(*) FROM docs WHERE status IN "
                 "('missing', 'partial', 'error') AND attempts >= ?",
                 (_MAX_ATTEMPTS,),
             ).fetchone()[0])
             try:
-                sources = {r[0]: int(r[1]) for r in conn.execute(
-                    "SELECT source, COUNT(*) FROM docs GROUP BY source")}
+                sources = {name: int(conn.execute(
+                    "SELECT COUNT(*) FROM docs WHERE source = ?", (name,),
+                ).fetchone()[0]) for name in _REMOTE_SOURCES}
                 out["docs"]["backfilled"] = sum(
                     sources.get(key, 0) for key in ("graph", "imap"))
             except sqlite3.OperationalError:  # pre-v2 db: no source column
@@ -261,7 +268,7 @@ class FtsIndex:
             if "backfill_reasons" in tables:
                 reasons = {r[0]: int(r[1]) for r in conn.execute(
                     "SELECT r.reason, COUNT(*) FROM backfill_reasons r "
-                    "JOIN docs d ON d.rowid=r.rowid WHERE d.status != 'indexed' "
+                    "CROSS JOIN docs d ON d.rowid=r.rowid WHERE d.status != 'indexed' "
                     "GROUP BY r.reason")}
             for reason in ("no_lane", "no_message_id", "no_remote_id", "unavailable_mailbox"):
                 recovery[reason] = reasons.get(reason, 0)
@@ -274,7 +281,7 @@ class FtsIndex:
             recovery["state"] = self._meta_get(conn, "last_backfill_state", "not_attempted")
             if "absence" in tables:
                 out["cleanup"]["pending_removal"] = int(conn.execute(
-                    "SELECT COUNT(*) FROM absence a JOIN docs d ON d.rowid=a.rowid"
+                    "SELECT COUNT(*) FROM absence a CROSS JOIN docs d ON d.rowid=a.rowid"
                 ).fetchone()[0])
             for name in ("removed", "recovered", "reappeared"):
                 out["cleanup"][f"{name}_total"] = int(self._meta_get(

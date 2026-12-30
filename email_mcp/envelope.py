@@ -39,6 +39,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import inspect
+import operator
 import sqlite3
 import types
 import typing
@@ -90,18 +91,50 @@ def classify(exc: BaseException) -> str:
 # --------------------------------------------------------------------- #
 
 
+_PLAIN = frozenset({str, int, bool, float, type(None)})
+
+
+@functools.lru_cache(maxsize=None)
+def _fields_of(cls: type) -> tuple[tuple[str, ...], typing.Callable] | None:
+    """A dataclass's field names and one getter for all their values, None
+    for any other type."""
+    if not dataclasses.is_dataclass(cls):
+        return None
+    names = tuple(f.name for f in dataclasses.fields(cls))
+    if len(names) < 2:  # attrgetter returns a bare value for one name
+        return names, lambda obj: [getattr(obj, name) for name in names]
+    return names, operator.attrgetter(*names)
+
+
 def to_jsonable(obj: typing.Any) -> typing.Any:
-    """Recursively convert dataclasses + datetimes to JSON-friendly types."""
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        return {k: to_jsonable(v)
-                for k, v in dataclasses.asdict(obj).items()}
-    if isinstance(obj, datetime):
-        return obj.isoformat()
-    if isinstance(obj, list):
+    """Recursively convert dataclasses + datetimes to JSON-friendly types.
+
+    One pass: `dataclasses.asdict` would first deep-copy the whole value,
+    most of the cost of a small read."""
+    cls = type(obj)
+    if cls in _PLAIN:
+        return obj
+    if isinstance(obj, (list, tuple)):
+        if not obj or _PLAIN.issuperset(map(type, obj)):
+            return list(obj)
         return [to_jsonable(x) for x in obj]
     if isinstance(obj, dict):
         return {k: to_jsonable(v) for k, v in obj.items()}
-    return obj
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    fields = _fields_of(cls)
+    if fields is None:
+        return obj
+    names, values = fields
+    out = getattr(obj, "__dict__", None)
+    if out is not None and tuple(out) == names:  # nothing but its fields
+        out = out.copy()
+    else:
+        out = dict(zip(names, values(obj)))
+    for name, v in out.items():
+        if type(v) not in _PLAIN:
+            out[name] = to_jsonable(v)
+    return out
 
 
 def _bound(prose: str) -> str:

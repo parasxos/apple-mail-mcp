@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import unquote
+from functools import lru_cache
 from typing import Protocol
 
 
@@ -28,6 +29,7 @@ class AttachmentRef:
 _NAME_SPECIALS = frozenset('()<>[]:;@\\,."')
 
 
+@lru_cache(maxsize=4096)  # the same few people recur across a listing
 def mailbox(name: str | None, address: str | None) -> str:
     """One RFC 5322 mailbox from the display name and address a store
     holds separately. A name carrying a special (a comma above all:
@@ -42,7 +44,7 @@ def mailbox(name: str | None, address: str | None) -> str:
         name = unquote(name)  # strips the pair and undoes its \" and \\ escapes
     if not name:
         return address or ""
-    if any(char in _NAME_SPECIALS for char in name):
+    if not _NAME_SPECIALS.isdisjoint(name):
         escaped = name.replace("\\", "\\\\").replace('"', '\\"')
         name = f'"{escaped}"'
     return f"{name} <{address or ''}>"

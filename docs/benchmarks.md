@@ -30,11 +30,33 @@ Earlier in this project's history the same operation measured 85.6 s on a
 comparable mailbox; Mail's scripting layer appears faster today. We quote the
 current reproducible number, not the historical one.
 
+## Searching the whole store
+
+Script: [`tools/bench_search.py`](../tools/bench_search.py)
+
+A search is more than a lookup in the body index. The `search_emails` tool
+also matches subjects, senders and snippets, orders by date, and loads a page
+of up to 50 messages with their recipients. The script times both, calling the
+tool in-process; an MCP client adds its own round trip.
+
+| Operation | Median | p95 |
+|---|---|---|
+| Body-index lookup alone (4 terms) | 0.3 ms or less | 0.4 ms or less |
+| Whole search, all mail (4 terms) | **145–181 ms** | 174–243 ms |
+| Whole search, last 30 days (1 term) | **34–41 ms** | 41–54 ms |
+
+Ranges cover two sessions of 40 runs per term. A word found in many recent
+messages is faster, because the newest messages already fill the page.
+
+Measured 2026-12-30 on Apple Silicon (arm64), macOS 27.3, against a live
+store of 266,238 messages and an index of 312,862 message bodies.
+
 ## Caveats, stated plainly
 
 - The index side reads Mail's store directly and requires Full Disk Access.
 - AppleScript timings vary with Mail.app state (cold vs warm); the reported
   range covers 7 runs across two sessions.
-- Search-speed claims ("milliseconds over hundreds of thousands of messages")
-  are FTS5 queries against the local body index; build time for that index on
-  first setup is minutes and is reported by `status`.
+- Until 2026-12-30 this project quoted "p95 under 1 ms" for full-text search.
+  That was the body-index lookup alone, not a whole search.
+- Building the body index on first setup takes minutes and is reported by
+  `status`.

@@ -13,8 +13,9 @@ send tool. No third-party relay, no cloud copy of your mail.
 uvx apple-mailbox-mcp setup
 ```
 Measured on a 300k-message store: addressing one message **0.1 ms** via Mail's own
-index, against **7 to 10 s** for the AppleScript whose-clause; full-text search
-**p95 under 1 ms**. Method and script: [`docs/benchmarks.md`](docs/benchmarks.md).
+index, against **7 to 10 s** for the AppleScript whose-clause; a whole search
+**under 0.2 s**, or about **40 ms** within the last 30 days (medians). Method and
+scripts: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 Use **Claude Code, Claude Desktop, Codex, Cursor, VS Code, or any local MCP client** to search,
 read, triage, and send email through Apple Mail — your mailbox becomes
@@ -76,14 +77,14 @@ This one doesn't — and it shows:
 
 | Operation | AppleScript whose-clause | apple-mailbox-mcp |
 |---|---|---|
-| 🔍 Search 300k messages | seconds-to-timeout | **milliseconds** |
+| 🔍 Search 300k messages | seconds-to-timeout | **under 0.2 s** ([measured](docs/benchmarks.md)) |
 | 🎯 Address one message in a 71k mailbox | **7–10 s** ([measured](docs/benchmarks.md)) | **< 0.1 ms** |
 | ✉️ Send mail | body renders **blank in Outlook** | renders everywhere, plain+HTML |
 | ⏰ Schedule mail | — | server-side on Exchange; reliable local queue everywhere else |
 | 🗂️ Bulk triage | one call per message, fire-and-forget | one reviewed plan, one apply, **verified** |
 
 Every number above was measured on a live ~300,000-message store; the
-script and full method are in [docs/benchmarks.md](docs/benchmarks.md).
+scripts and full method are in [docs/benchmarks.md](docs/benchmarks.md).
 
 If the benchmarks hold up on your mailbox, a ⭐ helps others find this.
 

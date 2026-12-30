@@ -21,8 +21,10 @@ discovered by glob (a UUID-shaped subdir) so we never hard-code it.
 """
 from __future__ import annotations
 
+import os
 import re
 import urllib.parse
+from functools import lru_cache
 from pathlib import Path
 
 _URL_RE = re.compile(r"^(?P<scheme>[a-z0-9+.-]+)://(?P<host>[^/]+)(?P<path>/.*)?$")
@@ -111,12 +113,11 @@ def find_emlx_path(data_dir: Path, rowid: int) -> Path | None:
     the latter while an IMAP fetch is incomplete — text parts are already
     present, so it is worth reading). Returns None when neither exists.
     """
-    p = data_dir / emlx_relpath_for_rowid(rowid)
-    if p.exists():
-        return p
-    partial = p.with_name(f"{rowid}.partial.emlx")
-    if partial.exists():
-        return partial
+    shard = "/".join([*reversed(str(rowid)[:-3]), "Messages"])
+    for suffix in ("emlx", "partial.emlx"):
+        path = f"{data_dir}/{shard}/{rowid}.{suffix}"
+        if os.path.exists(path):
+            return Path(path)
     return None
 
 
@@ -129,6 +130,7 @@ def build_emlx_path(
     return mailbox_data_dir(mail_dir, mailbox_url) / emlx_relpath_for_rowid(rowid)
 
 
+@lru_cache(maxsize=1024)
 def account_label(mailbox_url: str) -> str:
     """Best-effort human-friendly account name. For now: the UUID itself.
 
@@ -138,6 +140,7 @@ def account_label(mailbox_url: str) -> str:
     return host
 
 
+@lru_cache(maxsize=1024)
 def mailbox_name(mailbox_url: str) -> str:
     """Folder name including any nesting, e.g. '[Gmail]/All Mail'."""
     _, _, segments = parse_mailbox_url(mailbox_url)
